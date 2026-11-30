@@ -1,0 +1,90 @@
+{% extends 'dashboard/_base_app.html' %}
+
+{% block header_title %}
+    <div></div>
+{% endblock %}
+
+{% block workspace %}
+<div class="page-header-row">
+    <div>
+        <h1>{% if is_edit %}Edit Schedule Activity{% else %}Add Schedule Activity{% endif %}</h1>
+        <p class="page-header-sub">Project: {{ project.code }} &ndash; {{ project.name }}</p>
+    </div>
+    <a href="{% url 'projects:project_detail' project.pk %}" class="btn-reset">&larr; Back to Schedule</a>
+</div>
+
+<section class="panel-card">
+    {% if form.errors %}
+        <div class="alert-banner" role="alert" style="background-color:#fef2f2;border-color:#fecaca;color:#b91c1c;">
+            <span>Please review and fix the highlighted fields below.</span>
+        </div>
+    {% endif %}
+
+    <form method="post" novalidate>
+        {% csrf_token %}
+        <div class="form-grid">
+            <div class="form-field">
+                <label for="{{ form.activity_id.id_for_label }}">Unique Activity ID</label>
+                {{ form.activity_id }}
+                {% for err in form.activity_id.errors %}<p class="form-error-text">{{ err }}</p>{% endfor %}
+            </div>
+
+            <div class="form-field">
+                <label for="{{ form.name.id_for_label }}">Activity Name <span class="required-star">*</span></label>
+                {{ form.name }}
+                {% for err in form.name.errors %}<p class="form-error-text">{{ err }}</p>{% endfor %}
+            </div>
+
+            <div class="form-field form-field--full">
+                <label for="{{ form.description.id_for_label }}">Description</label>
+                {{ form.description }}
+                {% for err in form.description.errors %}<p class="form-error-text">{{ err }}</p>{% endfor %}
+            </div>
+
+            <div class="form-field">
+                <label for="{{ form.planned_start.id_for_label }}">Planned Start Date <span class="required-star">*</span></label>
+                {{ form.planned_start }}
+                {% for err in form.planned_start.errors %}<p class="form-error-text">{{ err }}</p>{% endfor %}
+            </div>
+
+            <div class="form-field">
+                <label for="{{ form.planned_end.id_for_label }}">Planned End Date <span class="required-star">*</span></label>
+                {{ form.planned_end }}
+                {% for err in form.planned_end.errors %}<p class="form-error-text">{{ err }}</p>{% endfor %}
+            </div>
+
+            <div class="form-field">
+                <label for="{{ form.planned_quantity.id_for_label }}">Planned Quantity</label>
+                {{ form.planned_quantity }}
+                {% for err in form.planned_quantity.errors %}<p class="form-error-text">{{ err }}</p>{% endfor %}
+            </div>
+
+            <div class="form-field">
+                <label for="{{ form.unit.id_for_label }}">Unit of Measurement</label>
+                {{ form.unit }}
+                {% for err in form.unit.errors %}<p class="form-error-text">{{ err }}</p>{% endfor %}
+            </div>
+
+            <div class="form-field">
+                <label for="{{ form.weight.id_for_label }}">Schedule Weight <span class="required-star">*</span></label>
+                {{ form.weight }}
+                {% for err in form.weight.errors %}<p class="form-error-text">{{ err }}</p>{% endfor %}
+            </div>
+
+            <div class="form-field">
+                <label for="{{ form.assigned_supervisor.id_for_label }}">Assigned Site Supervisor</label>
+                {{ form.assigned_supervisor }}
+                <span style="font-size:0.76rem;color:var(--text-muted);">Only active supervisors assigned to this project can be selected.</span>
+                {% for err in form.assigned_supervisor.errors %}<p class="form-error-text">{{ err }}</p>{% endfor %}
+            </div>
+        </div>
+
+        <div class="form-actions">
+            <a href="{% url 'projects:project_detail' project.pk %}" class="btn-reset">Cancel</a>
+            <button type="submit" class="btn-create" style="border:none;cursor:pointer;">
+                {% if is_edit %}Save Activity{% else %}Add Activity{% endif %}
+            </button>
+        </div>
+    </form>
+</section>
+{% endblock %}

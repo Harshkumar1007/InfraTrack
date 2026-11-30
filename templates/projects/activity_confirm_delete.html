@@ -1,0 +1,28 @@
+{% extends 'dashboard/_base_app.html' %}
+
+{% block header_title %}
+    <div></div>
+{% endblock %}
+
+{% block workspace %}
+<div class="page-header-row">
+    <div>
+        <h1>Delete Schedule Activity</h1>
+        <p class="page-header-sub">Project: {{ project.code }} &ndash; {{ project.name }}</p>
+    </div>
+</div>
+
+<section class="panel-card" style="max-width:560px;">
+    <h2 class="panel-title" style="margin-bottom:10px;">Remove "{{ activity.name }}" ({{ activity.activity_id }})?</h2>
+    <p style="color:var(--text-secondary);line-height:1.55;">
+        This will permanently remove this planned activity from the construction schedule. Linked progress logs will be retained as unlinked records.
+    </p>
+    <form method="post" action="{% url 'projects:activity_delete' project.pk activity.pk %}">
+        {% csrf_token %}
+        <div class="form-actions">
+            <a href="{% url 'projects:project_detail' project.pk %}" class="btn-reset">Cancel</a>
+            <button type="submit" class="btn-danger">Yes, Delete Activity</button>
+        </div>
+    </form>
+</section>
+{% endblock %}

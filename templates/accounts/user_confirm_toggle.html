@@ -1,0 +1,36 @@
+{% extends 'dashboard/_base_app.html' %}
+
+{% block header_title %}
+    <div></div>
+{% endblock %}
+
+{% block workspace %}
+<div class="page-header-row">
+    <div>
+        <h1>{% if target_user.is_active %}Deactivate{% else %}Activate{% endif %} User Account</h1>
+        <p class="page-header-sub">{{ target_user.display_name }} ({{ target_user.email }})</p>
+    </div>
+</div>
+
+<section class="panel-card" style="max-width:560px;">
+    <h2 class="panel-title" style="margin-bottom:10px;">
+        Confirm {% if target_user.is_active %}deactivation{% else %}activation{% endif %} for "{{ target_user.display_name }}"?
+    </h2>
+    <p style="color:var(--text-secondary);line-height:1.55;">
+        {% if target_user.is_active %}
+            Deactivating this account immediately prevents the user from logging into InfraTrack while preserving all historical project records.
+        {% else %}
+            Activating this account restores the user's login access according to their assigned role ({{ target_user.get_role_display }}).
+        {% endif %}
+    </p>
+    <form method="post" action="{% url 'accounts:user_toggle_active' target_user.pk %}">
+        {% csrf_token %}
+        <div class="form-actions">
+            <a href="{% url 'accounts:user_management' %}" class="btn-reset">Cancel</a>
+            <button type="submit" class="{% if target_user.is_active %}btn-danger{% else %}btn-filter{% endif %}">
+                {% if target_user.is_active %}Yes, Deactivate Account{% else %}Yes, Activate Account{% endif %}
+            </button>
+        </div>
+    </form>
+</section>
+{% endblock %}

@@ -1,0 +1,28 @@
+{% extends 'dashboard/_base_app.html' %}
+
+{% block header_title %}
+    <div></div>
+{% endblock %}
+
+{% block workspace %}
+<div class="page-header-row">
+    <div>
+        <h1>Delete Document</h1>
+        <p class="page-header-sub">Project: {{ document.project.code }} &ndash; {{ document.project.name }}</p>
+    </div>
+</div>
+
+<section class="panel-card" style="max-width:560px;">
+    <h2 class="panel-title" style="margin-bottom:10px;">Delete "{{ document.title }}" ({{ document.filename }})?</h2>
+    <p style="color:var(--text-secondary);line-height:1.55;">
+        This will permanently delete the uploaded file from storage. This action cannot be undone.
+    </p>
+    <form method="post" action="{% url 'projects:document_delete' document.pk %}">
+        {% csrf_token %}
+        <div class="form-actions">
+            <a href="{% url 'projects:upload_documents' %}" class="btn-reset">Cancel</a>
+            <button type="submit" class="btn-danger">Yes, Delete Document</button>
+        </div>
+    </form>
+</section>
+{% endblock %}

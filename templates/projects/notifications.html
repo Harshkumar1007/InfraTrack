@@ -1,0 +1,151 @@
+{% extends 'dashboard/_base_app.html' %}
+
+{% block header_title %}
+    <div></div>
+{% endblock %}
+
+{% block workspace %}
+<div class="page-header-row">
+    <div>
+        <h1>Notifications &amp; Activity History</h1>
+        <p class="page-header-sub">
+            Real-time project assignments, progress reviews, document uploads, and account events
+        </p>
+    </div>
+    {% if unread_notification_count > 0 %}
+        <form method="post" action="{% url 'projects:mark_notifications_read' %}">
+            {% csrf_token %}
+            <button type="submit" class="btn-create" style="border:none;cursor:pointer;">
+                Mark All Read ({{ unread_notification_count }})
+            </button>
+        </form>
+    {% endif %}
+</div>
+
+<form method="get" action="{% url 'projects:notifications' %}" class="filter-bar" aria-label="Filter Notifications">
+    <div class="filter-field" style="min-width:170px;">
+        <label for="notif_category">Notification Type</label>
+        <select id="notif_category" name="category" class="filter-control">
+            <option value="">All Types</option>
+            {% for value, label in category_choices %}
+                <option value="{{ value }}" {% if category_filter == value %}selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+        </select>
+    </div>
+
+    <div class="filter-field" style="min-width:140px;">
+        <label for="notif_status">Read Status</label>
+        <select id="notif_status" name="read_status" class="filter-control">
+            <option value="">All</option>
+            <option value="unread" {% if read_filter == 'unread' %}selected{% endif %}>Unread</option>
+            <option value="read" {% if read_filter == 'read' %}selected{% endif %}>Read</option>
+        </select>
+    </div>
+
+    <div class="filter-field" style="min-width:155px;">
+        <label for="notif_date_from">From Date</label>
+        <input id="notif_date_from" type="date" name="date_from" value="{{ date_from }}" class="filter-control">
+    </div>
+
+    <div class="filter-field" style="min-width:155px;">
+        <label for="notif_date_to">To Date</label>
+        <input id="notif_date_to" type="date" name="date_to" value="{{ date_to }}" class="filter-control">
+    </div>
+
+    <div class="filter-actions">
+        <button type="submit" class="btn-filter">Apply Filters</button>
+        {% if category_filter or read_filter or date_from or date_to %}
+            <a href="{% url 'projects:notifications' %}" class="btn-reset">Reset</a>
+        {% endif %}
+    </div>
+</form>
+
+<section class="panel-card">
+    {% if notification_rows %}
+        <ul class="activity-list">
+            {% for row in notification_rows %}
+                {% with item=row.notification %}
+                <li class="activity-item" style="{% if not row.is_read_for_user %}background-color:#f8fbff;padding:12px 14px;border-radius:10px;border:1px solid #dbeafe;{% else %}padding:10px 6px;{% endif %}">
+                    <span class="activity-badge activity-badge--{{ item.category }}" aria-hidden="true">
+                        {% if item.category == 'progress' %}P
+                        {% elif item.category == 'alert' %}!
+                        {% elif item.category == 'report' %}R
+                        {% elif item.category == 'schedule' %}S
+                        {% elif item.category == 'system' %}A
+                        {% else %}U{% endif %}
+                    </span>
+
+                    <div class="activity-body">
+                        <div style="display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:3px;">
+                            <p class="activity-title" style="margin:0;">{{ item.title }}</p>
+                            <span class="status-pill {% if row.is_read_for_user %}status-pill--notstarted{% else %}status-pill--inprogress{% endif %}">
+                                {% if row.is_read_for_user %}Read{% else %}Unread{% endif %}
+                            </span>
+                            <span class="status-pill status-pill--other">{{ item.get_category_display }}</span>
+                        </div>
+
+                        {% if item.message %}
+                            <p class="activity-meta" style="color:var(--text-secondary);margin-bottom:4px;">{{ item.message }}</p>
+                        {% endif %}
+
+                        <p class="activity-meta">
+                            {{ item.created_at|date:"d M Y, H:i" }} ({{ item.created_at|timesince }} ago)
+                            {% if item.project %} &bull; Project: {{ item.project.name }}{% endif %}
+                            {% if item.actor %} &bull; By: {{ item.actor.display_name }}{% endif %}
+                        </p>
+                    </div>
+
+                    <div class="action-group" style="flex-shrink:0;">
+                        {% if row.target_url %}
+                            <a href="{{ row.target_url }}" class="panel-link">
+                                {% if item.progress_log_id %}View Progress{% elif item.activity_id %}View Activity{% else %}View Project{% endif %}
+                            </a>
+                        {% endif %}
+
+                        {% if not row.is_read_for_user %}
+                            <form method="post" action="{% url 'projects:mark_notification_read' item.pk %}" style="margin:0;">
+                                {% csrf_token %}
+                                <input type="hidden" name="next" value="{{ request.get_full_path }}">
+                                <button type="submit" class="btn-reset" style="height:30px;padding:0 10px;font-size:0.78rem;cursor:pointer;">
+                                    Mark Read
+                                </button>
+                            </form>
+                        {% endif %}
+                    </div>
+                </li>
+                {% endwith %}
+            {% endfor %}
+        </ul>
+
+        {% if page_obj.paginator.num_pages > 1 %}
+            <div class="table-footer">
+                <span>Showing {{ page_obj.start_index }} to {{ page_obj.end_index }} of {{ page_obj.paginator.count }} notifications</span>
+                <nav class="pagination-nav" aria-label="Notifications pagination">
+                    {% if page_obj.has_previous %}
+                        <a class="page-btn" href="?page={{ page_obj.previous_page_number }}{% if query_string %}&{{ query_string }}{% endif %}">&lsaquo;</a>
+                    {% else %}
+                        <span class="page-btn is-disabled">&lsaquo;</span>
+                    {% endif %}
+                    {% for num in page_obj.paginator.page_range %}
+                        {% if num == page_obj.number %}
+                            <span class="page-btn is-current">{{ num }}</span>
+                        {% else %}
+                            <a class="page-btn" href="?page={{ num }}{% if query_string %}&{{ query_string }}{% endif %}">{{ num }}</a>
+                        {% endif %}
+                    {% endfor %}
+                    {% if page_obj.has_next %}
+                        <a class="page-btn" href="?page={{ page_obj.next_page_number }}{% if query_string %}&{{ query_string }}{% endif %}">&rsaquo;</a>
+                    {% else %}
+                        <span class="page-btn is-disabled">&rsaquo;</span>
+                    {% endif %}
+                </nav>
+            </div>
+        {% endif %}
+    {% else %}
+        <div class="empty-state">
+            <h2 class="empty-state-title">No notifications found</h2>
+            <p>You're all caught up! Events from projects, progress reviews, documents, and account updates appear here.</p>
+        </div>
+    {% endif %}
+</section>
+{% endblock %}

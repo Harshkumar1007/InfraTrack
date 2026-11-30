@@ -1,0 +1,250 @@
+{% extends 'dashboard/_base_app.html' %}
+{% load static %}
+
+{% block workspace %}
+<form method="get" action="{% url 'dashboard:main_dashboard' %}" class="filter-bar" aria-label="Dashboard Filters">
+    <div class="filter-field">
+        <label for="filter_project">Project</label>
+        <select id="filter_project" name="project" class="filter-control">
+            <option value="">All Permitted Projects</option>
+            {% for item in filter_projects %}
+                <option value="{{ item.pk }}" {% if selected_project_id == item.pk %}selected{% endif %}>
+                    {{ item.code }} - {{ item.name }}
+                </option>
+            {% endfor %}
+        </select>
+    </div>
+
+    <div class="filter-field">
+        <label for="filter_date_from">From Date</label>
+        <input id="filter_date_from" type="date" name="date_from" value="{{ date_from }}" class="filter-control">
+    </div>
+
+    <div class="filter-field">
+        <label for="filter_date_to">To Date</label>
+        <input id="filter_date_to" type="date" name="date_to" value="{{ date_to }}" class="filter-control">
+    </div>
+
+    <div class="filter-actions">
+        <button type="submit" class="btn-filter">Apply Filters</button>
+        {% if selected_project_id or date_from or date_to %}
+            <a href="{% url 'dashboard:main_dashboard' %}" class="btn-reset">Reset</a>
+        {% endif %}
+    </div>
+</form>
+
+{% if delayed_projects > 0 %}
+    <div class="alert-banner" role="alert">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>
+            <line x1="12" y1="9" x2="12" y2="13"/>
+            <line x1="12" y1="17" x2="12.01" y2="17"/>
+        </svg>
+        <span>
+            Attention: {{ delayed_projects }} project{{ delayed_projects|pluralize }} currently behind planned schedule
+            ({% for row in delayed_project_rows %}{{ row.project.name }}{% if not forloop.last %}, {% endif %}{% endfor %}).
+        </span>
+    </div>
+{% endif %}
+
+<section class="kpi-grid" aria-label="Project Summary KPIs">
+    <article class="kpi-card kpi-card--blue">
+        <h2 class="kpi-title">Total Projects</h2>
+        <div class="kpi-main">
+            <span class="kpi-value">{{ total_projects }}</span>
+            <span class="kpi-icon" aria-hidden="true">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+                    <path d="M12 2 3 9l9 7 9-7-9-7Zm0 17-7.5-5.8L3 14.3 12 21l9-6.7-1.5-1.1L12 19Z"/>
+                </svg>
+            </span>
+        </div>
+        <div class="kpi-sub">{{ active_projects }} Active &bull; {{ completed_projects }} Completed</div>
+    </article>
+
+    <article class="kpi-card kpi-card--green">
+        <h2 class="kpi-title">On Track</h2>
+        <div class="kpi-main">
+            <span class="kpi-value">{{ on_track_projects }}</span>
+            <span class="kpi-icon" aria-hidden="true">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+                    <path d="M12 2 4 12l8 10 8-10-8-10Zm-1 13.5-3.5-3.5 1.4-1.4 2.1 2.1 4.6-4.6 1.4 1.4-6 6Z"/>
+                </svg>
+            </span>
+        </div>
+        <div class="kpi-sub">{{ completed_projects }} Completed &bull; Meeting Schedule</div>
+    </article>
+
+    <article class="kpi-card kpi-card--orange">
+        <h2 class="kpi-title">Delayed</h2>
+        <div class="kpi-main">
+            <span class="kpi-value">{{ delayed_projects }}</span>
+            <span class="kpi-icon" aria-hidden="true">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+                    <path d="M12 2 3 12l9 10 9-10-9-10Zm1 14h-2v-2h2v2Zm0-4h-2V7h2v5Z"/>
+                </svg>
+            </span>
+        </div>
+        <div class="kpi-sub">Execution trailing baseline</div>
+    </article>
+
+    <article class="kpi-card kpi-card--purple">
+        <h2 class="kpi-title">Completion</h2>
+        <div class="kpi-main">
+            <span class="kpi-value">{{ overall_actual_progress }}%</span>
+            <span class="kpi-icon" aria-hidden="true">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                    <polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/>
+                    <polyline points="16 7 22 7 22 13"/>
+                </svg>
+            </span>
+        </div>
+        <div class="kpi-sub">Overall Planned: {{ overall_planned_progress }}%</div>
+    </article>
+</section>
+
+<section class="dash-row-two">
+    <article class="panel-card">
+        <div class="panel-header">
+            <h2 class="panel-title">Project Progress</h2>
+            <a href="{% url 'projects:analytics' %}" class="panel-link">Full Analytics &rarr;</a>
+        </div>
+        <div class="donut-wrap">
+            <canvas id="projectProgressDonut" aria-label="Overall Project Completion Doughnut Chart"></canvas>
+            <div class="donut-center">
+                <span class="donut-percent">{{ overall_actual_progress }}%</span>
+                <span class="donut-caption">Actual Progress</span>
+            </div>
+        </div>
+        <div class="chart-legend-row">
+            <span><span class="legend-dot" style="background:#16a34a;"></span>Actual: {{ overall_actual_progress }}%</span>
+            <span><span class="legend-dot" style="background:#3b82f6;"></span>Planned: {{ overall_planned_progress }}%</span>
+        </div>
+    </article>
+
+    <article class="panel-card">
+        <div class="panel-header">
+            <h2 class="panel-title">Recent Activity</h2>
+            <a href="{% url 'projects:notifications' %}" class="panel-link">View All &rarr;</a>
+        </div>
+        {% if recent_activities %}
+            <ul class="activity-list">
+                {% for event in recent_activities %}
+                    <li class="activity-item">
+                        <span class="activity-badge activity-badge--{{ event.category }}" aria-hidden="true">
+                            {% if event.category == 'progress' %}P
+                            {% elif event.category == 'alert' %}!
+                            {% elif event.category == 'report' %}R
+                            {% else %}U{% endif %}
+                        </span>
+                        <div class="activity-body">
+                            <p class="activity-title">{{ event.title }}</p>
+                            <p class="activity-meta">
+                                {% if event.project %}{{ event.project.name }}{% else %}InfraTrack{% endif %}
+                                {% if event.actor %} &bull; {{ event.actor.display_name }}{% endif %}
+                            </p>
+                        </div>
+                        <span class="activity-time">{{ event.created_at|timesince }} ago</span>
+                    </li>
+                {% endfor %}
+            </ul>
+        {% else %}
+            <div class="empty-state">
+                No recent project activity recorded for the selected filters yet.
+            </div>
+        {% endif %}
+    </article>
+</section>
+
+<section class="panel-card" style="margin-bottom: 22px;">
+    <div class="panel-header">
+        <h2 class="panel-title">Planned vs. Actual Execution Progress</h2>
+        <a href="{% url 'projects:analytics' %}" class="panel-link">Open Analytics</a>
+    </div>
+    {% if project_rows %}
+        <div class="bar-chart-wrap">
+            <canvas id="plannedVsActualChart" aria-label="Planned vs Actual Progress Chart"></canvas>
+        </div>
+    {% else %}
+        <div class="empty-state">
+            No project records match the current filters to chart yet.
+        </div>
+    {% endif %}
+</section>
+
+<section class="panel-card">
+    <div class="panel-header">
+        <h2 class="panel-title">Project Summary</h2>
+        <a href="{% url 'projects:project_list' %}" class="panel-link">All Projects &rarr;</a>
+    </div>
+
+    {% if project_rows %}
+        <div class="table-scroll">
+            <table class="data-table">
+                <thead>
+                    <tr>
+                        <th>Project</th>
+                        <th>Status</th>
+                        <th>Planned Progress</th>
+                        <th>Actual Progress</th>
+                        <th>Variance</th>
+                        <th>Target End</th>
+                        <th>Schedule</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for row in project_rows %}
+                        <tr>
+                            <td>
+                                <a href="{% url 'projects:project_detail' row.project.pk %}" class="project-link">
+                                    {{ row.project.name }}
+                                </a>
+                                <span class="project-code">{{ row.project.code }}{% if row.project.location %} &bull; {{ row.project.location }}{% endif %}</span>
+                            </td>
+                            <td>
+                                <span class="status-pill {% if row.health_label == 'Delayed' %}status-pill--delayed{% elif row.health_label == 'On Track' %}status-pill--ontrack{% elif row.health_label == 'Completed' %}status-pill--completed{% else %}status-pill--other{% endif %}">
+                                    {{ row.health_label }}
+                                </span>
+                            </td>
+                            <td>
+                                <div class="progress-inline">
+                                    <div class="progress-track">
+                                        <div class="progress-fill progress-fill--planned" style="width: {{ row.planned_progress }}%;"></div>
+                                    </div>
+                                    <span>{{ row.planned_progress }}%</span>
+                                </div>
+                            </td>
+                            <td>
+                                <div class="progress-inline">
+                                    <div class="progress-track">
+                                        <div class="progress-fill {% if row.is_delayed %}progress-fill--delayed{% else %}progress-fill--actual{% endif %}" style="width: {{ row.actual_progress }}%;"></div>
+                                    </div>
+                                    <span>{{ row.actual_progress }}%</span>
+                                </div>
+                            </td>
+                            <td>
+                                <span class="{% if row.variance >= 0 %}variance-pos{% else %}variance-neg{% endif %}">
+                                    {% if row.variance > 0 %}+{% endif %}{{ row.variance }}%
+                                </span>
+                            </td>
+                            <td>{{ row.project.end_date|date:"M d, Y" }}</td>
+                            <td>
+                                <a href="{% url 'projects:project_detail' row.project.pk %}" class="panel-link">View</a>
+                            </td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    {% else %}
+        <div class="empty-state">
+            No accessible projects found in the database for your account.
+        </div>
+    {% endif %}
+</section>
+
+{{ chart_payload|json_script:"dashboard-chart-data" }}
+{% endblock %}
+
+{% block extra_scripts %}
+<script src="{% static 'js/dashboard.js' %}"></script>
+{% endblock %}

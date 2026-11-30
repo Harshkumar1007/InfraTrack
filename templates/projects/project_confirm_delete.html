@@ -1,0 +1,23 @@
+{% extends 'dashboard/_base_app.html' %}
+
+{% block header_title %}
+    <h1>Delete Project</h1>
+    <p>Confirm permanent removal of project records</p>
+{% endblock %}
+
+{% block workspace %}
+<section class="panel-card" style="max-width:560px;">
+    <h2 class="panel-title" style="margin-bottom:10px;">Delete "{{ project.name }}" ({{ project.code }})?</h2>
+    <p style="color:var(--text-secondary);line-height:1.55;">
+        This will permanently delete the project along with its linked schedule activities and daily progress logs.
+        This action cannot be undone.
+    </p>
+    <form method="post" action="{% url 'projects:project_delete' project.pk %}">
+        {% csrf_token %}
+        <div class="form-actions">
+            <button type="submit" class="btn-danger">Yes, Delete Project</button>
+            <a href="{% url 'projects:project_list' %}" class="btn-reset">Cancel</a>
+        </div>
+    </form>
+</section>
+{% endblock %}

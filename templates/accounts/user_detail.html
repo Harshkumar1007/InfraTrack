@@ -1,0 +1,49 @@
+{% extends 'dashboard/_base_app.html' %}
+
+{% block header_title %}
+    <div></div>
+{% endblock %}
+
+{% block workspace %}
+<div class="page-header-row">
+    <div>
+        <h1>User Profile: {{ target_user.display_name }}</h1>
+        <p class="page-header-sub">{{ target_user.username }} &bull; {{ target_user.email }}</p>
+    </div>
+    <div class="action-group">
+        <a href="{% url 'accounts:user_edit' target_user.pk %}" class="btn-create">Edit User</a>
+        {% if target_user.pk != request.user.pk %}
+            <a href="{% url 'accounts:user_toggle_active' target_user.pk %}" class="btn-reset">
+                {% if target_user.is_active %}Deactivate{% else %}Activate{% endif %}
+            </a>
+        {% endif %}
+        <a href="{% url 'accounts:user_management' %}" class="btn-reset">&larr; All Users</a>
+    </div>
+</div>
+
+<section class="panel-card" style="margin-bottom:22px;">
+    <h2 class="panel-title" style="margin-bottom:14px;">Account Information</h2>
+    <div class="dash-meta-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px;">
+        <div><strong>Role:</strong> {{ target_user.get_role_display }}</div>
+        <div><strong>Status:</strong> {% if target_user.is_active %}Active{% else %}Inactive{% endif %}</div>
+        <div><strong>Phone:</strong> {{ target_user.phone|default:"—" }}</div>
+        <div><strong>Department:</strong> {{ target_user.department|default:"—" }}</div>
+    </div>
+</section>
+
+<section class="panel-card">
+    <h2 class="panel-title" style="margin-bottom:12px;">Project Assignments</h2>
+    {% if managed_projects or supervised_projects %}
+        <ul style="margin:0;padding-left:18px;line-height:1.8;">
+            {% for proj in managed_projects %}
+                <li>Manager on <a href="{% url 'projects:project_detail' proj.pk %}" class="project-link">{{ proj.code }} &ndash; {{ proj.name }}</a></li>
+            {% endfor %}
+            {% for proj in supervised_projects %}
+                <li>Site Supervisor on <a href="{% url 'projects:project_detail' proj.pk %}" class="project-link">{{ proj.code }} &ndash; {{ proj.name }}</a></li>
+            {% endfor %}
+        </ul>
+    {% else %}
+        <div class="empty-state">No projects currently assigned to this user.</div>
+    {% endif %}
+</section>
+{% endblock %}

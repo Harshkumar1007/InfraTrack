@@ -1,0 +1,95 @@
+{% extends 'dashboard/_base_app.html' %}
+
+{% block header_title %}
+    <div></div>
+{% endblock %}
+
+{% block workspace %}
+<div class="page-header-row">
+    <div>
+        <h1>{% if is_edit %}Edit User{% else %}Add New User{% endif %}</h1>
+        <p class="page-header-sub">
+            {% if is_edit %}Update account details, assigned role, and activation status for {{ target_user.username }}{% else %}Create a user account with role-based permissions{% endif %}
+        </p>
+    </div>
+    <a href="{% url 'accounts:user_management' %}" class="btn-reset">&larr; Back to Users</a>
+</div>
+
+<section class="panel-card">
+    {% if form.errors %}
+        <div class="alert-banner" role="alert" style="background-color:#fef2f2;border-color:#fecaca;color:#b91c1c;">
+            <span>Please fix the highlighted errors below.</span>
+        </div>
+    {% endif %}
+
+    <form method="post" novalidate>
+        {% csrf_token %}
+        <div class="form-grid">
+            <div class="form-field">
+                <label for="{{ form.full_name.id_for_label }}">Full Name <span class="required-star">*</span></label>
+                {{ form.full_name }}
+                {% for err in form.full_name.errors %}<p class="form-error-text">{{ err }}</p>{% endfor %}
+            </div>
+
+            <div class="form-field">
+                <label for="{{ form.username.id_for_label }}">Username <span class="required-star">*</span></label>
+                {{ form.username }}
+                {% for err in form.username.errors %}<p class="form-error-text">{{ err }}</p>{% endfor %}
+            </div>
+
+            <div class="form-field">
+                <label for="{{ form.email.id_for_label }}">Email Address <span class="required-star">*</span></label>
+                {{ form.email }}
+                {% for err in form.email.errors %}<p class="form-error-text">{{ err }}</p>{% endfor %}
+            </div>
+
+            <div class="form-field">
+                <label for="{{ form.role.id_for_label }}">Assigned Role <span class="required-star">*</span></label>
+                {{ form.role }}
+                {% for err in form.role.errors %}<p class="form-error-text">{{ err }}</p>{% endfor %}
+            </div>
+
+            <div class="form-field">
+                <label for="{{ form.phone.id_for_label }}">Phone</label>
+                {{ form.phone }}
+                {% for err in form.phone.errors %}<p class="form-error-text">{{ err }}</p>{% endfor %}
+            </div>
+
+            <div class="form-field">
+                <label for="{{ form.department.id_for_label }}">Department</label>
+                {{ form.department }}
+                {% for err in form.department.errors %}<p class="form-error-text">{{ err }}</p>{% endfor %}
+            </div>
+
+            {% if not is_edit %}
+                <div class="form-field">
+                    <label for="{{ form.password1.id_for_label }}">Password <span class="required-star">*</span></label>
+                    {{ form.password1 }}
+                    {% for err in form.password1.errors %}<p class="form-error-text">{{ err }}</p>{% endfor %}
+                </div>
+
+                <div class="form-field">
+                    <label for="{{ form.password2.id_for_label }}">Confirm Password <span class="required-star">*</span></label>
+                    {{ form.password2 }}
+                    {% for err in form.password2.errors %}<p class="form-error-text">{{ err }}</p>{% endfor %}
+                </div>
+            {% endif %}
+
+            <div class="form-field form-field--full">
+                <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer;">
+                    {{ form.is_active }}
+                    <span>Active Account (allows user to log in)</span>
+                </label>
+                {% for err in form.is_active.errors %}<p class="form-error-text">{{ err }}</p>{% endfor %}
+            </div>
+        </div>
+
+        <div class="form-actions">
+            <a href="{% url 'accounts:user_management' %}" class="btn-reset">Cancel</a>
+            <button type="submit" class="btn-create" style="border:none;cursor:pointer;">
+                {% if is_edit %}Save User Changes{% else %}Create User{% endif %}
+            </button>
+        </div>
+    </form>
+</section>
+{% endblock %}

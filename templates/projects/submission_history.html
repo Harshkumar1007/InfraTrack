@@ -1,0 +1,52 @@
+{% extends 'dashboard/_base_app.html' %}
+
+{% block header_title %}
+    <div></div>
+{% endblock %}
+
+{% block workspace %}
+<div class="page-header-row">
+    <div>
+        <h1>Submission History</h1>
+        <p class="page-header-sub">All daily progress submissions across your assigned projects</p>
+    </div>
+    <a href="{% if request.user.is_site_supervisor_role %}{% url 'dashboard:supervisor_dashboard' %}{% else %}{% url 'dashboard:main_dashboard' %}{% endif %}" class="btn-reset">&larr; Back to Dashboard</a>
+</div>
+
+<section class="panel-card">
+    {% if submissions %}
+        <div class="table-scroll">
+            <table class="data-table">
+                <thead>
+                    <tr>
+                        <th>Date</th>
+                        <th>Project</th>
+                        <th>Linked Activity</th>
+                        <th>Quantity</th>
+                        <th>Status</th>
+                        <th>Notes</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for log in submissions %}
+                        <tr>
+                            <td>{{ log.report_date|date:"d M Y" }}</td>
+                            <td><a href="{% url 'projects:project_detail' log.project.pk %}" class="project-link">{{ log.project.name }}</a></td>
+                            <td>{{ log.activity.name|default:"Pending Link Review" }}</td>
+                            <td>{{ log.quantity_completed }} {{ log.activity.unit|default:"" }}</td>
+                            <td>
+                                <span class="status-pill {% if log.status == 'approved' %}status-pill--ontrack{% elif log.status == 'rejected' %}status-pill--delayed{% else %}status-pill--completed{% endif %}">
+                                    {{ log.get_status_display }}
+                                </span>
+                            </td>
+                            <td>{{ log.notes|default:"—" }}</td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    {% else %}
+        <div class="empty-state">No submissions found yet.</div>
+    {% endif %}
+</section>
+{% endblock %}

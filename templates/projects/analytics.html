@@ -1,0 +1,351 @@
+{% extends 'dashboard/_base_app.html' %}
+{% load static %}
+
+{% block header_title %}
+    <div></div>
+{% endblock %}
+
+{% block workspace %}
+<div class="page-header-row">
+    <div>
+        <h1>Project Progress Analytics</h1>
+        <p class="page-header-sub">
+            Weighted planned progress from schedule activities vs. approved actual progress from verified execution logs
+        </p>
+    </div>
+    <div class="action-group">
+        <a
+            href="{% url 'projects:analytics_export_csv' %}{% if export_query_string %}?{{ export_query_string }}{% endif %}"
+            class="btn-create"
+        >
+            <span>Export CSV</span>
+        </a>
+        <a href="{% url 'dashboard:main_dashboard' %}" class="btn-reset">&larr; Dashboard</a>
+    </div>
+</div>
+
+<form method="get" action="{% url 'projects:analytics' %}" class="filter-bar" aria-label="Analytics Filters">
+    <div class="filter-field">
+        <label for="analytics_project">Project</label>
+        <select id="analytics_project" name="project" class="filter-control">
+            <option value="">All Permitted Projects</option>
+            {% for item in filter_projects %}
+                <option value="{{ item.pk }}" {% if selected_project_id == item.pk %}selected{% endif %}>
+                    {{ item.code }} - {{ item.name }}
+                </option>
+            {% endfor %}
+        </select>
+    </div>
+
+    <div class="filter-field">
+        <label for="analytics_date_from">From Date</label>
+        <input id="analytics_date_from" type="date" name="date_from" value="{{ date_from }}" class="filter-control">
+    </div>
+
+    <div class="filter-field">
+        <label for="analytics_date_to">To Date</label>
+        <input id="analytics_date_to" type="date" name="date_to" value="{{ date_to }}" class="filter-control">
+    </div>
+
+    <div class="filter-actions">
+        <button type="submit" class="btn-filter">Apply Filters</button>
+        {% if selected_project_id or date_from or date_to %}
+            <a href="{% url 'projects:analytics' %}" class="btn-reset">Reset</a>
+        {% endif %}
+    </div>
+</form>
+
+<section class="kpi-grid" aria-label="Analytics Summary KPIs">
+    <article class="kpi-card kpi-card--blue">
+        <h2 class="kpi-title">Overall Planned</h2>
+        <div class="kpi-main">
+            <span class="kpi-value">{{ overall_planned_progress }}%</span>
+        </div>
+        <div class="kpi-sub">Weight-normalized schedule baseline</div>
+    </article>
+
+    <article class="kpi-card kpi-card--green">
+        <h2 class="kpi-title">Approved Actual</h2>
+        <div class="kpi-main">
+            <span class="kpi-value">{{ overall_actual_progress }}%</span>
+        </div>
+        <div class="kpi-sub">Approved &amp; verified logs only</div>
+    </article>
+
+    <article class="kpi-card kpi-card--purple">
+        <h2 class="kpi-title">Schedule Variance</h2>
+        <div class="kpi-main">
+            <span class="kpi-value">{% if overall_variance > 0 %}+{% endif %}{{ overall_variance }}%</span>
+        </div>
+        <div class="kpi-sub">{% if overall_variance >= 0 %}Ahead / on baseline{% else %}Behind planned baseline{% endif %}</div>
+    </article>
+
+    <article class="kpi-card kpi-card--orange">
+        <h2 class="kpi-title">Delayed Activities</h2>
+        <div class="kpi-main">
+            <span class="kpi-value">{{ delayed_activity_count }}</span>
+        </div>
+        <div class="kpi-sub">Out of {{ total_activity_count }} scheduled activities</div>
+    </article>
+</section>
+
+<section class="dash-row-two" style="grid-template-columns: 1.35fr 0.85fr;">
+    <article class="panel-card">
+        <div class="panel-header">
+            <h2 class="panel-title">Planned vs Actual Progress</h2>
+            <span style="font-size:0.8rem;color:var(--text-muted);">Cumulative S-Curve Over Time</span>
+        </div>
+        {% if project_rows %}
+            <div class="bar-chart-wrap" style="height:260px;">
+                <canvas id="analyticsLineChart" aria-label="Planned vs Actual Progress Over Time"></canvas>
+            </div>
+        {% else %}
+            <div class="empty-state">No project data available to plot progress over time.</div>
+        {% endif %}
+    </article>
+
+    <article class="panel-card">
+        <div class="panel-header">
+            <h2 class="panel-title">Activity Status</h2>
+            <span style="font-size:0.8rem;color:var(--text-muted);">{{ total_activity_count }} total</span>
+        </div>
+        <div class="donut-wrap">
+            <canvas id="activityStatusDonut" aria-label="Activity Status Breakdown"></canvas>
+            <div class="donut-center">
+                <span class="donut-percent">{{ overall_actual_progress }}%</span>
+                <span class="donut-caption">Actual</span>
+            </div>
+        </div>
+        <div class="chart-legend-row" style="flex-wrap:wrap;gap:12px 16px;">
+            <span><span class="legend-dot" style="background:#1660d3;"></span>Completed ({{ completed_activity_count }})</span>
+            <span><span class="legend-dot" style="background:#f59e0b;"></span>In Progress ({{ in_progress_activity_count }})</span>
+            <span><span class="legend-dot" style="background:#ef4444;"></span>Delayed ({{ delayed_activity_count }})</span>
+            <span><span class="legend-dot" style="background:#cbd5e1;"></span>Not Started ({{ not_started_activity_count }})</span>
+        </div>
+    </article>
+</section>
+
+{% if delayed_activities %}
+    <section class="panel-card" style="margin-bottom:22px;border-color:#fed7aa;background-color:#fffaf5;">
+        <div class="panel-header">
+            <h2 class="panel-title" style="color:#9a3412;">Delayed Activities ({{ delayed_activities|length }})</h2>
+        </div>
+        <div class="table-scroll">
+            <table class="data-table">
+                <thead>
+                    <tr>
+                        <th>Activity ID</th>
+                        <th>Activity</th>
+                        <th>Project</th>
+                        <th>Planned End</th>
+                        <th>Planned %</th>
+                        <th>Approved Actual %</th>
+                        <th>Variance</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for item in delayed_activities %}
+                        <tr>
+                            <td><strong>{{ item.activity.activity_id|default:item.activity.wbs_code }}</strong></td>
+                            <td>{{ item.activity.name }}</td>
+                            <td>
+                                <a href="{% url 'projects:project_detail' item.project.pk %}" class="project-link">{{ item.project.name }}</a>
+                            </td>
+                            <td>{{ item.activity.planned_end|date:"d-m-Y" }}</td>
+                            <td>{{ item.planned_percent }}%</td>
+                            <td>{{ item.actual_percent }}%</td>
+                            <td><span class="variance-neg">{{ item.variance }}%</span></td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </section>
+{% endif %}
+
+<section class="panel-card" style="margin-bottom:22px;">
+    <div class="panel-header">
+        <h2 class="panel-title">Project-Wise Progress</h2>
+    </div>
+    {% if project_rows %}
+        <div class="table-scroll">
+            <table class="data-table">
+                <thead>
+                    <tr>
+                        <th>Project</th>
+                        <th>Status</th>
+                        <th>Total Weight</th>
+                        <th>Planned %</th>
+                        <th>Approved Actual %</th>
+                        <th>Variance</th>
+                        <th>Delayed Activities</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for row in project_rows %}
+                        <tr>
+                            <td>
+                                <a href="{% url 'projects:project_detail' row.project.pk %}" class="project-link">{{ row.project.name }}</a>
+                                <span class="project-code">{{ row.project.code }}</span>
+                            </td>
+                            <td>
+                                <span class="status-pill {% if row.health_label == 'Delayed' %}status-pill--delayed{% elif row.health_label == 'On Track' %}status-pill--ontrack{% elif row.health_label == 'Completed' %}status-pill--completed{% else %}status-pill--other{% endif %}">
+                                    {{ row.health_label }}
+                                </span>
+                            </td>
+                            <td>{{ row.total_weight }}</td>
+                            <td>{{ row.planned_progress }}%</td>
+                            <td>{{ row.actual_progress }}%</td>
+                            <td>
+                                <span class="{% if row.variance >= 0 %}variance-pos{% else %}variance-neg{% endif %}">
+                                    {% if row.variance > 0 %}+{% endif %}{{ row.variance }}%
+                                </span>
+                            </td>
+                            <td>{{ row.delayed_activity_count }}</td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    {% else %}
+        <div class="empty-state">No accessible projects found for the selected filters.</div>
+    {% endif %}
+</section>
+
+<section class="panel-card" style="margin-bottom:22px;">
+    <div class="panel-header">
+        <h2 class="panel-title">Activity-Wise Progress</h2>
+    </div>
+    {% if activity_rows %}
+        <div class="table-scroll">
+            <table class="data-table">
+                <thead>
+                    <tr>
+                        <th>Activity ID</th>
+                        <th>Activity Name</th>
+                        <th>Project</th>
+                        <th>Weight</th>
+                        <th>Planned %</th>
+                        <th>Approved Actual %</th>
+                        <th>Variance</th>
+                        <th>Status</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for item in activity_rows %}
+                        <tr>
+                            <td><strong>{{ item.activity.activity_id|default:item.activity.wbs_code }}</strong></td>
+                            <td>{{ item.activity.name }}</td>
+                            <td><a href="{% url 'projects:project_detail' item.project.pk %}" class="project-link">{{ item.project.name }}</a></td>
+                            <td>{{ item.weight }}</td>
+                            <td>{{ item.planned_percent }}%</td>
+                            <td>{{ item.actual_percent }}%</td>
+                            <td>
+                                <span class="{% if item.variance >= 0 %}variance-pos{% else %}variance-neg{% endif %}">
+                                    {% if item.variance > 0 %}+{% endif %}{{ item.variance }}%
+                                </span>
+                            </td>
+                            <td>
+                                <span class="status-pill {% if item.status_label == 'Completed' %}status-pill--completed{% elif item.status_label == 'Delayed' %}status-pill--delayed{% elif item.status_label == 'In Progress' %}status-pill--inprogress{% else %}status-pill--notstarted{% endif %}">
+                                    {{ item.status_label }}
+                                </span>
+                            </td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    {% else %}
+        <div class="empty-state">No schedule activities found for the selected filters.</div>
+    {% endif %}
+</section>
+
+<section class="panel-card">
+    <div class="panel-header">
+        <h2 class="panel-title">Progress Submission History</h2>
+        <span style="font-size:0.8rem;color:var(--text-muted);">Only Approved &amp; verified logs count toward actual progress</span>
+    </div>
+    {% if progress_history %}
+        <div class="table-scroll">
+            <table class="data-table">
+                <thead>
+                    <tr>
+                        <th>Date</th>
+                        <th>Project</th>
+                        <th>Linked Activity</th>
+                        <th>Qty</th>
+                        <th>Evidence</th>
+                        <th>Submitted By</th>
+                        <th>Approval Status</th>
+                        <th>Action</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for log in progress_history %}
+                        <tr>
+                            <td>{{ log.report_date|date:"d-m-Y" }}</td>
+                            <td>{{ log.project.name }}</td>
+                            <td>
+                                {% if log.activity %}
+                                    {{ log.activity.activity_id }} &ndash; {{ log.activity.name }}
+                                {% else %}
+                                    Unlinked
+                                {% endif %}
+                                {% if log.needs_review %}
+                                    <span class="status-pill status-pill--delayed">Needs Link Review</span>
+                                {% endif %}
+                            </td>
+                            <td>{{ log.quantity_completed }} {{ log.activity.unit|default:"" }}</td>
+                            <td>
+                                {% for doc in log.documents.all %}
+                                    <a href="{% url 'projects:document_download' doc.pk %}" class="panel-link" style="display:block;font-size:0.78rem;">
+                                        {{ doc.filename }}
+                                    </a>
+                                {% empty %}
+                                    —
+                                {% endfor %}
+                            </td>
+                            <td>{{ log.submitted_by.display_name|default:"System" }}</td>
+                            <td>
+                                <span class="status-pill {% if log.status == 'approved' %}status-pill--ontrack{% elif log.status == 'rejected' %}status-pill--delayed{% else %}status-pill--notstarted{% endif %}">
+                                    {{ log.get_status_display }}
+                                </span>
+                            </td>
+                            <td>
+                                {% if log.status == 'submitted' and not log.needs_review and log.activity %}
+                                    <div class="action-group">
+                                        <form method="post" action="{% url 'projects:progress_log_status' log.project.pk log.pk %}">
+                                            {% csrf_token %}
+                                            <input type="hidden" name="decision" value="approved">
+                                            <input type="hidden" name="next" value="{{ request.get_full_path }}">
+                                            <button type="submit" class="btn-filter" style="height:30px;padding:0 10px;font-size:0.78rem;">Approve</button>
+                                        </form>
+                                        <form method="post" action="{% url 'projects:progress_log_status' log.project.pk log.pk %}">
+                                            {% csrf_token %}
+                                            <input type="hidden" name="decision" value="rejected">
+                                            <input type="hidden" name="next" value="{{ request.get_full_path }}">
+                                            <button type="submit" class="btn-danger" style="height:30px;padding:0 10px;font-size:0.78rem;">Reject</button>
+                                        </form>
+                                    </div>
+                                {% elif log.needs_review %}
+                                    <a href="{% url 'projects:project_detail' log.project.pk %}?tab=progress" class="panel-link">Review Link</a>
+                                {% else %}
+                                    —
+                                {% endif %}
+                            </td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    {% else %}
+        <div class="empty-state">No progress submissions recorded for the selected filters yet.</div>
+    {% endif %}
+</section>
+
+{{ analytics_chart_payload|json_script:"analytics-chart-data" }}
+{% endblock %}
+
+{% block extra_scripts %}
+<script src="{% static 'js/dashboard.js' %}"></script>
+{% endblock %}

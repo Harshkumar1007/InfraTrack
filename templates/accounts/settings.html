@@ -1,0 +1,21 @@
+{% extends 'dashboard/_base_app.html' %}
+
+{% block header_title %}
+    <h1>Settings</h1>
+    <p>Account profile and workspace preferences</p>
+{% endblock %}
+
+{% block workspace %}
+<section class="panel-card">
+    <div class="panel-header">
+        <h2 class="panel-title">Profile Details</h2>
+        {% if request.user.is_admin_role %}
+            <a href="{% url 'accounts:user_management' %}" class="panel-link">Manage Users &rarr;</a>
+        {% endif %}
+    </div>
+    <p><strong>Name:</strong> {{ request.user.display_name }}</p>
+    <p><strong>Username:</strong> {{ request.user.username }}</p>
+    <p><strong>Email:</strong> {{ request.user.email }}</p>
+    <p><strong>Role:</strong> {{ request.user.get_role_display }}</p>
+</section>
+{% endblock %}

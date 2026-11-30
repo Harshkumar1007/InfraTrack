@@ -1,0 +1,159 @@
+{% extends 'dashboard/_base_app.html' %}
+{% load static %}
+
+{% block header_title %}
+    <div></div>
+{% endblock %}
+
+{% block workspace %}
+<div class="page-header-row">
+    <div>
+        <h1>{% if is_edit %}Edit Project{% else %}Create New Project{% endif %}</h1>
+        <p class="page-header-sub">
+            {% if is_edit %}
+                Update details, dates, budget, and manager assignment for {{ project.code }}
+            {% else %}
+                Create a project record to link WBS schedules and real-time field progress
+            {% endif %}
+        </p>
+    </div>
+    <a href="{% url 'projects:project_list' %}" class="btn-reset">&larr; Back to Projects</a>
+</div>
+
+<section class="panel-card">
+    {% if form.errors %}
+        <div class="alert-banner" role="alert" style="background-color:#fef2f2;border-color:#fecaca;color:#b91c1c;">
+            <span>Please review and fix the highlighted fields below.</span>
+        </div>
+    {% endif %}
+
+    <form method="post" enctype="multipart/form-data" novalidate>
+        {% csrf_token %}
+
+        <div class="project-editor-layout">
+            <div class="form-grid">
+                <div class="form-field">
+                    <label for="{{ form.name.id_for_label }}">Project Name <span class="required-star">*</span></label>
+                    {{ form.name }}
+                    {% for err in form.name.errors %}<p class="form-error-text">{{ err }}</p>{% endfor %}
+                </div>
+
+                <div class="form-field">
+                    <label for="{{ form.code.id_for_label }}">Project Code <span class="required-star">*</span></label>
+                    {{ form.code }}
+                    {% for err in form.code.errors %}<p class="form-error-text">{{ err }}</p>{% endfor %}
+                </div>
+
+                <div class="form-field form-field--full">
+                    <label for="{{ form.description.id_for_label }}">Description</label>
+                    {{ form.description }}
+                    {% for err in form.description.errors %}<p class="form-error-text">{{ err }}</p>{% endfor %}
+                </div>
+
+                <div class="form-field">
+                    <label for="{{ form.client_organization.id_for_label }}">Client / Organization</label>
+                    {{ form.client_organization }}
+                    {% for err in form.client_organization.errors %}<p class="form-error-text">{{ err }}</p>{% endfor %}
+                </div>
+
+                <div class="form-field">
+                    <label for="{{ form.location.id_for_label }}">Location</label>
+                    {{ form.location }}
+                    {% for err in form.location.errors %}<p class="form-error-text">{{ err }}</p>{% endfor %}
+                </div>
+
+                <div class="form-field">
+                    <label for="{{ form.status.id_for_label }}">Project Status <span class="required-star">*</span></label>
+                    {{ form.status }}
+                    {% for err in form.status.errors %}<p class="form-error-text">{{ err }}</p>{% endfor %}
+                </div>
+
+                <div class="form-field">
+                    <label for="{{ form.start_date.id_for_label }}">Start Date <span class="required-star">*</span></label>
+                    {{ form.start_date }}
+                    {% for err in form.start_date.errors %}<p class="form-error-text">{{ err }}</p>{% endfor %}
+                </div>
+
+                <div class="form-field">
+                    <label for="{{ form.end_date.id_for_label }}">End Date (Expected Completion) <span class="required-star">*</span></label>
+                    {{ form.end_date }}
+                    {% for err in form.end_date.errors %}<p class="form-error-text">{{ err }}</p>{% endfor %}
+                </div>
+
+                <div class="form-field">
+                    <label for="{{ form.budget.id_for_label }}">Budget</label>
+                    {{ form.budget }}
+                    {% for err in form.budget.errors %}<p class="form-error-text">{{ err }}</p>{% endfor %}
+                </div>
+
+                <div class="form-field">
+                    <label for="{{ form.manager.id_for_label }}">Project Manager</label>
+                    {{ form.manager }}
+                    {% for err in form.manager.errors %}<p class="form-error-text">{{ err }}</p>{% endfor %}
+                </div>
+
+                <div class="form-field form-field--full">
+                    <label for="{{ form.supervisors.id_for_label }}">Assigned Site Supervisors</label>
+                    {{ form.supervisors }}
+                    {% for err in form.supervisors.errors %}<p class="form-error-text">{{ err }}</p>{% endfor %}
+                </div>
+            </div>
+
+            <aside class="project-image-panel" aria-label="Project Cover Image">
+                <div class="project-image-frame">
+                    <img
+                        id="projectImagePreview"
+                        src="{% if is_edit and project.cover_image %}{{ project.cover_image.url }}{% else %}{% static 'img/login-bg.jpg' %}{% endif %}"
+                        alt="Project preview"
+                    >
+                </div>
+
+                {{ form.cover_image }}
+                <label for="id_cover_image" class="btn-upload-outline">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                        <polyline points="17 8 12 3 7 8"/>
+                        <line x1="12" y1="3" x2="12" y2="15"/>
+                    </svg>
+                    <span>Upload Image</span>
+                </label>
+                <span id="projectImageFilename" style="font-size:0.78rem;color:var(--text-muted);">
+                    {% if is_edit and project.cover_image %}{{ project.cover_image.name }}{% else %}PNG or JPG up to 5 MB (optional){% endif %}
+                </span>
+                {% for err in form.cover_image.errors %}<p class="form-error-text">{{ err }}</p>{% endfor %}
+            </aside>
+        </div>
+
+        <div class="form-actions">
+            <a href="{% url 'projects:project_list' %}" class="btn-reset">Cancel</a>
+            <button type="submit" class="btn-create" style="border:none;cursor:pointer;">
+                {% if is_edit %}Save Changes{% else %}Create Project{% endif %}
+            </button>
+        </div>
+    </form>
+</section>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+    const fileInput = document.getElementById('id_cover_image');
+    const preview = document.getElementById('projectImagePreview');
+    const filenameLabel = document.getElementById('projectImageFilename');
+    if (!fileInput || !preview) return;
+
+    fileInput.addEventListener('change', () => {
+        const file = fileInput.files && fileInput.files[0];
+        if (!file) return;
+        if (filenameLabel) {
+            filenameLabel.textContent = file.name;
+        }
+        const reader = new FileReader();
+        reader.onload = (e) => {
+            preview.src = e.target.result;
+        };
+        reader.readAsDataURL(file);
+    });
+});
+</script>
+{% endblock %}

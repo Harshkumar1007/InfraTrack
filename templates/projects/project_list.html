@@ -1,0 +1,276 @@
+{% extends 'dashboard/_base_app.html' %}
+
+{% block header_title %}
+    <div></div>
+{% endblock %}
+
+{% block workspace %}
+<div class="page-header-row">
+    <div>
+        <h1>My Projects</h1>
+        <p class="page-header-sub">Manage active infrastructure projects, schedules, and execution status</p>
+    </div>
+    {% if can_create %}
+        <a href="{% url 'projects:project_create' %}" class="btn-create">
+            <span>+ Create Project</span>
+        </a>
+    {% endif %}
+</div>
+
+<form method="get" action="{% url 'projects:project_list' %}" class="filter-bar" aria-label="Search and Filter Projects">
+    <div class="search-input-wrap">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <circle cx="11" cy="11" r="8"/>
+            <line x1="21" y1="21" x2="16.65" y2="16.65"/>
+        </svg>
+        <input
+            type="search"
+            name="q"
+            value="{{ search_query }}"
+            placeholder="Search by project name, code, or location..."
+            class="filter-control"
+            aria-label="Search projects"
+        >
+    </div>
+
+    <div class="filter-field" style="min-width:145px;">
+        <label for="filter_status">Status</label>
+        <select id="filter_status" name="status" class="filter-control">
+            <option value="">All Statuses</option>
+            {% for value, label in status_choices %}
+                <option value="{{ value }}" {% if status_filter == value %}selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+        </select>
+    </div>
+
+    <div class="filter-field" style="min-width:145px;">
+        <label for="filter_health">Schedule Health</label>
+        <select id="filter_health" name="health" class="filter-control">
+            <option value="">All Health</option>
+            <option value="On Track" {% if health_filter == 'On Track' %}selected{% endif %}>On Track</option>
+            <option value="Delayed" {% if health_filter == 'Delayed' %}selected{% endif %}>Delayed</option>
+            <option value="Completed" {% if health_filter == 'Completed' %}selected{% endif %}>Completed</option>
+        </select>
+    </div>
+
+    {% if location_choices %}
+        <div class="filter-field" style="min-width:145px;">
+            <label for="filter_location">Location</label>
+            <select id="filter_location" name="location" class="filter-control">
+                <option value="">All Locations</option>
+                {% for loc in location_choices %}
+                    <option value="{{ loc }}" {% if location_filter == loc %}selected{% endif %}>{{ loc }}</option>
+                {% endfor %}
+            </select>
+        </div>
+    {% endif %}
+
+    <div class="filter-field" style="min-width:145px;">
+        <label for="filter_sort">Sort By</label>
+        <select id="filter_sort" name="sort" class="filter-control">
+            <option value="recent" {% if sort_by == 'recent' %}selected{% endif %}>Recently Updated</option>
+            <option value="name" {% if sort_by == 'name' %}selected{% endif %}>Name (A–Z)</option>
+            <option value="start_asc" {% if sort_by == 'start_asc' %}selected{% endif %}>Start Date</option>
+            <option value="end_asc" {% if sort_by == 'end_asc' %}selected{% endif %}>End Date</option>
+        </select>
+    </div>
+
+    <div class="filter-actions">
+        <button type="submit" class="btn-filter">Apply</button>
+        {% if search_query or status_filter or health_filter or location_filter or sort_by != 'recent' %}
+            <a href="{% url 'projects:project_list' %}" class="btn-reset">Reset</a>
+        {% endif %}
+    </div>
+</form>
+
+<section class="panel-card">
+    {% if project_rows %}
+        <div class="table-scroll">
+            <table class="data-table">
+                <thead>
+                    <tr>
+                        <th>#</th>
+                        <th>Project Name</th>
+                        <th>Code &amp; Location</th>
+                        <th>Start Date</th>
+                        <th>End Date</th>
+                        <th>Status</th>
+                        <th>Progress</th>
+                        <th>Actions</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for row in project_rows %}
+                        <tr>
+                            <td>{{ page_obj.start_index|add:forloop.counter0 }}</td>
+                            <td>
+                                <a href="{% url 'projects:project_detail' row.project.pk %}" class="project-link">
+                                    {{ row.project.name }}
+                                </a>
+                            </td>
+                            <td>
+                                <span style="font-weight:600;">{{ row.project.code }}</span>
+                                <span class="project-code">{{ row.project.location|default:"Location not specified" }}</span>
+                            </td>
+                            <td>{{ row.project.start_date|date:"d-m-Y" }}</td>
+                            <td>{{ row.project.end_date|date:"d-m-Y" }}</td>
+                            <td>
+                                <span class="status-pill {% if row.health_label == 'Delayed' %}status-pill--delayed{% elif row.health_label == 'On Track' %}status-pill--ontrack{% elif row.health_label == 'Completed' %}status-pill--completed{% else %}status-pill--other{% endif %}">
+                                    {{ row.health_label }}
+                                </span>
+                            </td>
+                            <td>
+                                <div class="progress-inline" title="Planned: {{ row.planned_progress }}% | Actual: {{ row.actual_progress }}%">
+                                    <div class="progress-track">
+                                        <div class="progress-fill {% if row.is_delayed %}progress-fill--delayed{% else %}progress-fill--actual{% endif %}" style="width: {{ row.actual_progress }}%;"></div>
+                                    </div>
+                                    <span>{{ row.actual_progress }}%</span>
+                                </div>
+                            </td>
+                            <td>
+                                <div class="action-group">
+                                    <a
+                                        href="{% url 'projects:project_detail' row.project.pk %}"
+                                        class="icon-action icon-action--view"
+                                        title="View project details & schedule"
+                                        aria-label="View {{ row.project.name }}"
+                                    >
+                                        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                            <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/>
+                                            <circle cx="12" cy="12" r="3"/>
+                                        </svg>
+                                    </a>
+
+                                    {% if row.can_edit %}
+                                        <a
+                                            href="{% url 'projects:project_edit' row.project.pk %}"
+                                            class="icon-action icon-action--edit"
+                                            title="Edit project"
+                                            aria-label="Edit {{ row.project.name }}"
+                                        >
+                                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                                <path d="M12 20h9"/>
+                                                <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/>
+                                            </svg>
+                                        </a>
+                                    {% endif %}
+
+                                    {% if row.can_delete %}
+                                        <a
+                                            href="{% url 'projects:project_delete' row.project.pk %}"
+                                            class="icon-action icon-action--delete"
+                                            data-delete-trigger
+                                            data-delete-url="{% url 'projects:project_delete' row.project.pk %}"
+                                            data-project-name="{{ row.project.name }}"
+                                            title="Delete project"
+                                            aria-label="Delete {{ row.project.name }}"
+                                        >
+                                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                                <polyline points="3 6 5 6 21 6"/>
+                                                <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
+                                            </svg>
+                                        </a>
+                                    {% endif %}
+                                </div>
+                            </td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+
+        <div class="table-footer">
+            <span>
+                Showing {{ page_obj.start_index }} to {{ page_obj.end_index }} of {{ page_obj.paginator.count }} project{{ page_obj.paginator.count|pluralize }}
+            </span>
+
+            <nav class="pagination-nav" aria-label="Project list pagination">
+                {% if page_obj.has_previous %}
+                    <a class="page-btn" href="?page={{ page_obj.previous_page_number }}{% if query_string %}&{{ query_string }}{% endif %}" aria-label="Previous page">&lsaquo;</a>
+                {% else %}
+                    <span class="page-btn is-disabled" aria-disabled="true">&lsaquo;</span>
+                {% endif %}
+
+                {% for num in page_obj.paginator.page_range %}
+                    {% if num == page_obj.number %}
+                        <span class="page-btn is-current" aria-current="page">{{ num }}</span>
+                    {% else %}
+                        <a class="page-btn" href="?page={{ num }}{% if query_string %}&{{ query_string }}{% endif %}">{{ num }}</a>
+                    {% endif %}
+                {% endfor %}
+
+                {% if page_obj.has_next %}
+                    <a class="page-btn" href="?page={{ page_obj.next_page_number }}{% if query_string %}&{{ query_string }}{% endif %}" aria-label="Next page">&rsaquo;</a>
+                {% else %}
+                    <span class="page-btn is-disabled" aria-disabled="true">&rsaquo;</span>
+                {% endif %}
+            </nav>
+        </div>
+    {% else %}
+        <div class="empty-state">
+            <svg width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="#94a3b8" stroke-width="1.6" aria-hidden="true">
+                <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
+            </svg>
+            <h2 class="empty-state-title">No projects found</h2>
+            {% if search_query or status_filter or health_filter or location_filter %}
+                <p>No accessible projects match your current search or filter criteria.</p>
+                <a href="{% url 'projects:project_list' %}" class="btn-reset" style="display:inline-flex;margin-top:8px;">Clear Search &amp; Filters</a>
+            {% else %}
+                <p>Get started by creating your first infrastructure project to link schedules and track real-time progress.</p>
+                {% if can_create %}
+                    <a href="{% url 'projects:project_create' %}" class="btn-create" style="margin-top:10px;">+ Create Project</a>
+                {% endif %}
+            {% endif %}
+        </div>
+    {% endif %}
+</section>
+
+<!-- Safe Delete Confirmation Modal -->
+<div class="modal-backdrop" id="deleteModal" role="dialog" aria-modal="true" aria-labelledby="deleteModalTitle">
+    <div class="modal-card">
+        <h3 id="deleteModalTitle">Confirm Project Deletion</h3>
+        <p id="deleteModalMessage">Are you sure you want to delete this project? This action cannot be undone.</p>
+        <form method="post" id="deleteModalForm" action="">
+            {% csrf_token %}
+            <div class="form-actions" style="margin-top:0;justify-content:flex-end;">
+                <button type="button" class="btn-reset" id="deleteModalCancel">Cancel</button>
+                <button type="submit" class="btn-danger">Delete Project</button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+    const modal = document.getElementById('deleteModal');
+    const modalForm = document.getElementById('deleteModalForm');
+    const modalMsg = document.getElementById('deleteModalMessage');
+    const cancelBtn = document.getElementById('deleteModalCancel');
+
+    if (!modal || !modalForm) return;
+
+    document.querySelectorAll('[data-delete-trigger]').forEach((trigger) => {
+        trigger.addEventListener('click', (event) => {
+            event.preventDefault();
+            const url = trigger.getAttribute('data-delete-url');
+            const name = trigger.getAttribute('data-project-name');
+            modalForm.setAttribute('action', url);
+            modalMsg.textContent = `Are you sure you want to permanently delete "${name}" and all linked schedule activities and logs?`;
+            modal.classList.add('is-open');
+        });
+    });
+
+    cancelBtn.addEventListener('click', () => {
+        modal.classList.remove('is-open');
+    });
+
+    modal.addEventListener('click', (event) => {
+        if (event.target === modal) {
+            modal.classList.remove('is-open');
+        }
+    });
+});
+</script>
+{% endblock %}

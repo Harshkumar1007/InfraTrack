@@ -1,0 +1,253 @@
+{% extends 'dashboard/_base_app.html' %}
+{% load static %}
+
+{% block header_title %}
+    <div></div>
+{% endblock %}
+
+{% block workspace %}
+<div class="page-header-row">
+    <div>
+        <h1>Submit Daily Progress</h1>
+        <p class="page-header-sub">
+            Capture actual site quantities, work descriptions, and evidence linked to planned schedule activities
+        </p>
+    </div>
+    <a href="{% if request.user.is_site_supervisor_role %}{% url 'dashboard:supervisor_dashboard' %}{% else %}{% url 'dashboard:main_dashboard' %}{% endif %}" class="btn-reset">&larr; Back to Dashboard</a>
+</div>
+
+<section class="panel-card">
+    {% if form.errors %}
+        <div class="alert-banner" role="alert" style="background-color:#fef2f2;border-color:#fecaca;color:#b91c1c;">
+            <span>Please fix the highlighted errors below before submitting.</span>
+        </div>
+    {% endif %}
+
+    <form method="post" enctype="multipart/form-data" novalidate>
+        {% csrf_token %}
+
+        <div class="project-editor-layout">
+            <div class="form-grid">
+                <div class="form-field">
+                    <label for="{{ form.project.id_for_label }}">Select Project <span class="required-star">*</span></label>
+                    {{ form.project }}
+                    {% for err in form.project.errors %}<p class="form-error-text">{{ err }}</p>{% endfor %}
+                </div>
+
+                <div class="form-field">
+                    <label for="{{ form.activity.id_for_label }}">Select Activity</label>
+                    {{ form.activity }}
+                    {% for err in form.activity.errors %}<p class="form-error-text">{{ err }}</p>{% endfor %}
+                </div>
+
+                <div class="form-field">
+                    <label for="{{ form.report_date.id_for_label }}">Reporting Date <span class="required-star">*</span></label>
+                    {{ form.report_date }}
+                    {% for err in form.report_date.errors %}<p class="form-error-text">{{ err }}</p>{% endfor %}
+                </div>
+
+                <div class="form-field">
+                    <label for="{{ form.raw_activity_text.id_for_label }}">Activity ID / Reference (Optional)</label>
+                    {{ form.raw_activity_text }}
+                    {% for err in form.raw_activity_text.errors %}<p class="form-error-text">{{ err }}</p>{% endfor %}
+                </div>
+
+                <div class="form-field">
+                    <label for="{{ form.quantity_completed.id_for_label }}">
+                        Completed Quantity <span class="required-star">*</span>
+                        <span id="plannedQtyHint" style="font-weight:500;color:var(--text-muted);"></span>
+                    </label>
+                    {{ form.quantity_completed }}
+                    {% for err in form.quantity_completed.errors %}<p class="form-error-text">{{ err }}</p>{% endfor %}
+                </div>
+
+                <div class="form-field">
+                    <label for="{{ form.unit.id_for_label }}">Unit of Measurement</label>
+                    {{ form.unit }}
+                    {% for err in form.unit.errors %}<p class="form-error-text">{{ err }}</p>{% endfor %}
+                </div>
+
+                <div class="form-field form-field--full">
+                    <div class="overview-progress-block" style="padding:10px 14px;border-radius:10px;background:#f8fafc;border:1px solid var(--border-color);">
+                        <div class="overview-progress-head">
+                            <span>Progress (Auto)</span>
+                            <strong id="autoProgressLabel" style="color:var(--text-primary);">0%</strong>
+                        </div>
+                        <div class="overview-progress-track">
+                            <div id="autoProgressFill" class="overview-progress-fill" style="width:0%;"></div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="form-field form-field--full">
+                    <label for="{{ form.work_description.id_for_label }}">Work Completed Description <span class="required-star">*</span></label>
+                    {{ form.work_description }}
+                    {% for err in form.work_description.errors %}<p class="form-error-text">{{ err }}</p>{% endfor %}
+                </div>
+
+                <div class="form-field form-field--full">
+                    <label for="{{ form.delay_remarks.id_for_label }}">Remarks (Delays or Site Issues)</label>
+                    {{ form.delay_remarks }}
+                    {% for err in form.delay_remarks.errors %}<p class="form-error-text">{{ err }}</p>{% endfor %}
+                </div>
+
+                <div class="form-field">
+                    <label for="{{ form.workforce_count.id_for_label }}">Workforce Count</label>
+                    {{ form.workforce_count }}
+                </div>
+
+                <div class="form-field">
+                    <label for="{{ form.weather_condition.id_for_label }}">Weather Conditions</label>
+                    {{ form.weather_condition }}
+                </div>
+
+                <div class="form-field form-field--full">
+                    <label for="id_supporting_files">Upload Photos / Supporting Documents (Optional)</label>
+                    <input
+                        id="id_supporting_files"
+                        type="file"
+                        name="supporting_files"
+                        multiple
+                        class="form-control"
+                        accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.txt"
+                    >
+                    <span id="supportingFileSummary" style="font-size:0.78rem;color:var(--text-muted);">
+                        Attach site photos or inspection reports (up to 10 MB per file).
+                    </span>
+                </div>
+            </div>
+
+            <aside class="project-image-panel" aria-label="Site Execution Preview">
+                <div class="project-image-frame">
+                    <img
+                        id="progressSitePreview"
+                        src="{% static 'img/site-progress.jpg' %}"
+                        onerror="this.src='{% static 'img/login-bg.jpg' %}';"
+                        alt="Site execution inspection"
+                    >
+                </div>
+
+                <div style="width:100%;padding:12px 14px;border-radius:10px;background:#ffffff;border:1px solid var(--border-color);font-size:0.83rem;line-height:1.5;color:var(--text-secondary);">
+                    <strong style="display:block;color:var(--text-primary);margin-bottom:4px;">Intelligent Schedule Linking</strong>
+                    Select an activity manually or leave <em>Select Activity</em> on <strong>Auto-detect</strong>. InfraTrack matches Activity IDs and work descriptions to planned tasks, and flags uncertain matches for manager review before approval.
+                </div>
+            </aside>
+        </div>
+
+        {% if form.non_field_errors %}
+            {% for err in form.non_field_errors %}
+                <p class="form-error-text" style="margin-top:10px;">{{ err }}</p>
+            {% endfor %}
+        {% endif %}
+
+        <div class="form-actions">
+            <button type="submit" class="btn-create" style="width:100%;justify-content:center;border:none;cursor:pointer;height:46px;">
+                Submit Progress
+            </button>
+        </div>
+    </form>
+</section>
+
+{{ activity_catalog|json_script:"activity-catalog-data" }}
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+    const catalogEl = document.getElementById('activity-catalog-data');
+    const projectSelect = document.getElementById('id_progress_project');
+    const activitySelect = document.getElementById('id_progress_activity');
+    const qtyInput = document.getElementById('id_quantity_completed');
+    const unitInput = document.getElementById('id_progress_unit');
+    const hintEl = document.getElementById('plannedQtyHint');
+    const pctLabel = document.getElementById('autoProgressLabel');
+    const pctFill = document.getElementById('autoProgressFill');
+    const fileInput = document.getElementById('id_supporting_files');
+    const fileSummary = document.getElementById('supportingFileSummary');
+    const previewImg = document.getElementById('progressSitePreview');
+
+    if (!catalogEl || !projectSelect || !activitySelect) return;
+
+    const catalog = JSON.parse(catalogEl.textContent || '[]');
+    const byId = new Map(catalog.map((item) => [String(item.id), item]));
+
+    function filterActivitiesForProject() {
+        const projId = projectSelect.value;
+        const currentVal = activitySelect.value;
+
+        activitySelect.innerHTML = '';
+        const autoOpt = document.createElement('option');
+        autoOpt.value = '';
+        autoOpt.textContent = 'Auto-detect via Activity ID / Description';
+        activitySelect.appendChild(autoOpt);
+
+        catalog.forEach((act) => {
+            if (!projId || String(act.project_id) === String(projId)) {
+                const opt = document.createElement('option');
+                opt.value = String(act.id);
+                opt.textContent = `${act.activity_id} - ${act.name}`;
+                if (String(act.id) === String(currentVal)) {
+                    opt.selected = true;
+                }
+                activitySelect.appendChild(opt);
+            }
+        });
+        updateProgressPreview();
+    }
+
+    function updateProgressPreview() {
+        const selected = byId.get(activitySelect.value);
+        const qty = parseFloat(qtyInput.value || '0') || 0;
+
+        if (selected) {
+            const target = selected.planned_quantity > 0 ? selected.planned_quantity : 100;
+            if (hintEl) {
+                hintEl.textContent = `/ ${target} ${selected.unit}`;
+            }
+            if (unitInput && !unitInput.value) {
+                unitInput.value = selected.unit;
+            }
+            const pct = Math.min(100, Math.max(0, Math.round((qty / target) * 100)));
+            if (pctLabel) pctLabel.textContent = `${pct}%`;
+            if (pctFill) pctFill.style.width = `${pct}%`;
+        } else {
+            if (hintEl) hintEl.textContent = '';
+            const pct = Math.min(100, Math.max(0, Math.round(qty)));
+            if (pctLabel) pctLabel.textContent = qty > 0 ? `${pct}% (est.)` : '0%';
+            if (pctFill) pctFill.style.width = `${qty > 0 ? pct : 0}%`;
+        }
+    }
+
+    projectSelect.addEventListener('change', filterActivitiesForProject);
+    activitySelect.addEventListener('change', () => {
+        const selected = byId.get(activitySelect.value);
+        if (selected && unitInput) {
+            unitInput.value = selected.unit;
+        }
+        updateProgressPreview();
+    });
+    if (qtyInput) {
+        qtyInput.addEventListener('input', updateProgressPreview);
+    }
+
+    if (fileInput) {
+        fileInput.addEventListener('change', () => {
+            const files = Array.from(fileInput.files || []);
+            if (fileSummary && files.length > 0) {
+                fileSummary.textContent = `${files.length} file(s) selected: ${files.map((f) => f.name).join(', ')}`;
+            }
+            const firstImg = files.find((f) => f.type.startsWith('image/'));
+            if (firstImg && previewImg) {
+                const reader = new FileReader();
+                reader.onload = (e) => {
+                    previewImg.src = e.target.result;
+                };
+                reader.readAsDataURL(firstImg);
+            }
+        });
+    }
+
+    filterActivitiesForProject();
+});
+</script>
+{% endblock %}

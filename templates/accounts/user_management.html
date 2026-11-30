@@ -1,0 +1,239 @@
+{% extends 'dashboard/_base_app.html' %}
+
+{% block header_title %}
+    <div></div>
+{% endblock %}
+
+{% block workspace %}
+<div class="page-header-row">
+    <div>
+        <h1>User Management</h1>
+        <p class="page-header-sub">Manage registered users, role assignments, and account activation status</p>
+    </div>
+    <a href="{% url 'accounts:user_create' %}" class="btn-create">
+        <span>+ Add User</span>
+    </a>
+</div>
+
+<form method="get" action="{% url 'accounts:user_management' %}" class="filter-bar" aria-label="Search and Filter Users">
+    <div class="search-input-wrap">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <circle cx="11" cy="11" r="8"/>
+            <line x1="21" y1="21" x2="16.65" y2="16.65"/>
+        </svg>
+        <input
+            type="search"
+            name="q"
+            value="{{ search_query }}"
+            placeholder="Search by name, username, or email..."
+            class="filter-control"
+            aria-label="Search users"
+        >
+    </div>
+
+    <div class="filter-field" style="min-width:155px;">
+        <label for="filter_role">Role</label>
+        <select id="filter_role" name="role" class="filter-control">
+            <option value="">All Roles</option>
+            {% for value, label in role_choices %}
+                <option value="{{ value }}" {% if role_filter == value %}selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+        </select>
+    </div>
+
+    <div class="filter-field" style="min-width:140px;">
+        <label for="filter_user_status">Status</label>
+        <select id="filter_user_status" name="status" class="filter-control">
+            <option value="">All Statuses</option>
+            <option value="active" {% if status_filter == 'active' %}selected{% endif %}>Active</option>
+            <option value="inactive" {% if status_filter == 'inactive' %}selected{% endif %}>Inactive</option>
+        </select>
+    </div>
+
+    <div class="filter-actions">
+        <button type="submit" class="btn-filter">Apply</button>
+        {% if search_query or role_filter or status_filter %}
+            <a href="{% url 'accounts:user_management' %}" class="btn-reset">Reset</a>
+        {% endif %}
+    </div>
+</form>
+
+<section class="panel-card">
+    {% if users %}
+        <div class="table-scroll">
+            <table class="data-table">
+                <thead>
+                    <tr>
+                        <th>#</th>
+                        <th>Name</th>
+                        <th>Username</th>
+                        <th>Email</th>
+                        <th>Role</th>
+                        <th>Status</th>
+                        <th>Actions</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for u in users %}
+                        <tr>
+                            <td>{{ page_obj.start_index|add:forloop.counter0 }}</td>
+                            <td>
+                                <a href="{% url 'accounts:user_detail' u.pk %}" class="project-link">{{ u.display_name }}</a>
+                                {% if u.department %}<span class="project-code">{{ u.department }}</span>{% endif %}
+                            </td>
+                            <td>{{ u.username }}</td>
+                            <td>{{ u.email }}</td>
+                            <td>
+                                <span class="status-pill {% if u.is_admin_role %}status-pill--completed{% elif u.is_project_manager_role %}status-pill--inprogress{% else %}status-pill--notstarted{% endif %}">
+                                    {{ u.get_role_display }}
+                                </span>
+                            </td>
+                            <td>
+                                <span class="status-pill {% if u.is_active %}status-pill--ontrack{% else %}status-pill--delayed{% endif %}">
+                                    {% if u.is_active %}Active{% else %}Inactive{% endif %}
+                                </span>
+                            </td>
+                            <td>
+                                <div class="action-group">
+                                    <a
+                                        href="{% url 'accounts:user_detail' u.pk %}"
+                                        class="icon-action icon-action--view"
+                                        title="View user profile"
+                                        aria-label="View {{ u.display_name }}"
+                                    >
+                                        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                            <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/>
+                                            <circle cx="12" cy="12" r="3"/>
+                                        </svg>
+                                    </a>
+
+                                    <a
+                                        href="{% url 'accounts:user_edit' u.pk %}"
+                                        class="icon-action icon-action--edit"
+                                        title="Edit user & role"
+                                        aria-label="Edit {{ u.display_name }}"
+                                    >
+                                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                            <path d="M12 20h9"/>
+                                            <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/>
+                                        </svg>
+                                    </a>
+
+                                    {% if u.pk != request.user.pk %}
+                                        <a
+                                            href="{% url 'accounts:user_toggle_active' u.pk %}"
+                                            class="icon-action {% if u.is_active %}icon-action--delete{% else %}icon-action--view{% endif %}"
+                                            data-toggle-trigger
+                                            data-toggle-url="{% url 'accounts:user_toggle_active' u.pk %}"
+                                            data-user-name="{{ u.display_name }}"
+                                            data-action-label="{% if u.is_active %}deactivate{% else %}activate{% endif %}"
+                                            title="{% if u.is_active %}Deactivate account{% else %}Activate account{% endif %}"
+                                            aria-label="{% if u.is_active %}Deactivate{% else %}Activate{% endif %} {{ u.display_name }}"
+                                        >
+                                            {% if u.is_active %}
+                                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                                    <circle cx="12" cy="12" r="10"/>
+                                                    <line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/>
+                                                </svg>
+                                            {% else %}
+                                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                                    <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/>
+                                                    <polyline points="22 4 12 14.01 9 11.01"/>
+                                                </svg>
+                                            {% endif %}
+                                        </a>
+                                    {% endif %}
+                                </div>
+                            </td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+
+        <div class="table-footer">
+            <span>
+                Showing {{ page_obj.start_index }} to {{ page_obj.end_index }} of {{ page_obj.paginator.count }} user{{ page_obj.paginator.count|pluralize }}
+            </span>
+
+            <nav class="pagination-nav" aria-label="User pagination">
+                {% if page_obj.has_previous %}
+                    <a class="page-btn" href="?page={{ page_obj.previous_page_number }}{% if query_string %}&{{ query_string }}{% endif %}">&lsaquo;</a>
+                {% else %}
+                    <span class="page-btn is-disabled">&lsaquo;</span>
+                {% endif %}
+
+                {% for num in page_obj.paginator.page_range %}
+                    {% if num == page_obj.number %}
+                        <span class="page-btn is-current">{{ num }}</span>
+                    {% else %}
+                        <a class="page-btn" href="?page={{ num }}{% if query_string %}&{{ query_string }}{% endif %}">{{ num }}</a>
+                    {% endif %}
+                {% endfor %}
+
+                {% if page_obj.has_next %}
+                    <a class="page-btn" href="?page={{ page_obj.next_page_number }}{% if query_string %}&{{ query_string }}{% endif %}">&rsaquo;</a>
+                {% else %}
+                    <span class="page-btn is-disabled">&rsaquo;</span>
+                {% endif %}
+            </nav>
+        </div>
+    {% else %}
+        <div class="empty-state">
+            <h2 class="empty-state-title">No users match your search or filters</h2>
+            <p>Adjust your search query or reset filters to view all registered accounts.</p>
+            <a href="{% url 'accounts:user_management' %}" class="btn-reset" style="display:inline-flex;margin-top:8px;">Reset Filters</a>
+        </div>
+    {% endif %}
+</section>
+
+<!-- Safe Activation/Deactivation Confirmation Modal -->
+<div class="modal-backdrop" id="userToggleModal" role="dialog" aria-modal="true" aria-labelledby="userToggleTitle">
+    <div class="modal-card">
+        <h3 id="userToggleTitle">Confirm Account Status Change</h3>
+        <p id="userToggleMessage">Are you sure you want to update this user's status?</p>
+        <form method="post" id="userToggleForm" action="">
+            {% csrf_token %}
+            <div class="form-actions" style="margin-top:0;justify-content:flex-end;">
+                <button type="button" class="btn-reset" id="userToggleCancel">Cancel</button>
+                <button type="submit" class="btn-filter" id="userToggleConfirmBtn">Confirm</button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+    const modal = document.getElementById('userToggleModal');
+    const form = document.getElementById('userToggleForm');
+    const msg = document.getElementById('userToggleMessage');
+    const confirmBtn = document.getElementById('userToggleConfirmBtn');
+    const cancel = document.getElementById('userToggleCancel');
+    if (!modal || !form) return;
+
+    document.querySelectorAll('[data-toggle-trigger]').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+            e.preventDefault();
+            const action = btn.getAttribute('data-action-label');
+            const name = btn.getAttribute('data-user-name');
+            form.setAttribute('action', btn.getAttribute('data-toggle-url'));
+            msg.textContent = `Are you sure you want to ${action} "${name}"? ${
+                action === 'deactivate'
+                    ? 'Deactivated users will be prevented from logging in.'
+                    : 'Activated users will regain access according to their assigned role.'
+            }`;
+            confirmBtn.textContent = action === 'deactivate' ? 'Deactivate Account' : 'Activate Account';
+            confirmBtn.className = action === 'deactivate' ? 'btn-danger' : 'btn-filter';
+            modal.classList.add('is-open');
+        });
+    });
+
+    cancel.addEventListener('click', () => modal.classList.remove('is-open'));
+    modal.addEventListener('click', (e) => {
+        if (e.target === modal) modal.classList.remove('is-open');
+    });
+});
+</script>
+{% endblock %}

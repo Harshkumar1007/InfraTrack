@@ -1,0 +1,265 @@
+{% extends 'dashboard/_base_app.html' %}
+
+{% block header_title %}
+    <div></div>
+{% endblock %}
+
+{% block workspace %}
+<div class="page-header-row">
+    <div>
+        <h1>Upload Documents</h1>
+        <p class="page-header-sub">Attach site reports, photos, drawings, and inspection evidence to projects or schedule records</p>
+    </div>
+    <a href="{% if request.user.is_site_supervisor_role %}{% url 'dashboard:supervisor_dashboard' %}{% else %}{% url 'dashboard:main_dashboard' %}{% endif %}" class="btn-reset">&larr; Back to Dashboard</a>
+</div>
+
+<section class="panel-card" style="margin-bottom:22px;">
+    {% if form.errors %}
+        <div class="alert-banner" role="alert" style="background-color:#fef2f2;border-color:#fecaca;color:#b91c1c;">
+            <span>Please fix the highlighted errors below before uploading.</span>
+        </div>
+    {% endif %}
+
+    <form method="post" enctype="multipart/form-data" novalidate>
+        {% csrf_token %}
+        <div class="form-grid">
+            <div class="form-field">
+                <label for="{{ form.project.id_for_label }}">Project <span class="required-star">*</span></label>
+                {{ form.project }}
+                {% for err in form.project.errors %}<p class="form-error-text">{{ err }}</p>{% endfor %}
+            </div>
+
+            <div class="form-field">
+                <label for="{{ form.document_type.id_for_label }}">Document Type <span class="required-star">*</span></label>
+                {{ form.document_type }}
+                {% for err in form.document_type.errors %}<p class="form-error-text">{{ err }}</p>{% endfor %}
+            </div>
+
+            <div class="form-field">
+                <label for="{{ form.activity.id_for_label }}">Related Schedule Activity (Optional)</label>
+                {{ form.activity }}
+                {% for err in form.activity.errors %}<p class="form-error-text">{{ err }}</p>{% endfor %}
+            </div>
+
+            <div class="form-field">
+                <label for="{{ form.progress_log.id_for_label }}">Related Daily Progress Record (Optional)</label>
+                {{ form.progress_log }}
+                {% for err in form.progress_log.errors %}<p class="form-error-text">{{ err }}</p>{% endfor %}
+            </div>
+
+            <div class="form-field">
+                <label for="{{ form.title.id_for_label }}">Document Title</label>
+                {{ form.title }}
+                {% for err in form.title.errors %}<p class="form-error-text">{{ err }}</p>{% endfor %}
+            </div>
+
+            <div class="form-field">
+                <label for="{{ form.file.id_for_label }}">Select File <span class="required-star">*</span></label>
+                {{ form.file }}
+                <span style="font-size:0.76rem;color:var(--text-muted);">
+                    Allowed: PDF, DOC/DOCX, XLS/XLSX, CSV, TXT, JPG, PNG, WEBP (max 10 MB).
+                </span>
+                {% for err in form.file.errors %}<p class="form-error-text">{{ err }}</p>{% endfor %}
+            </div>
+
+            <div class="form-field form-field--full">
+                <label for="{{ form.notes.id_for_label }}">Description</label>
+                {{ form.notes }}
+                {% for err in form.notes.errors %}<p class="form-error-text">{{ err }}</p>{% endfor %}
+            </div>
+
+            <div id="docImagePreviewWrap" class="form-field form-field--full" style="display:none;">
+                <label>Selected Image Preview</label>
+                <div style="border-radius:10px;overflow:hidden;border:1px solid var(--border-color);max-height:170px;background:#f8fafc;">
+                    <img id="docImagePreview" src="" alt="Selected document preview" style="width:100%;max-height:170px;object-fit:cover;display:block;">
+                </div>
+            </div>
+        </div>
+
+        <div class="form-actions">
+            <button type="submit" class="btn-create" style="width:100%;justify-content:center;border:none;cursor:pointer;height:46px;">
+                Upload Document
+            </button>
+        </div>
+    </form>
+</section>
+
+<section class="panel-card">
+    <div class="panel-header">
+        <h2 class="panel-title">Uploaded Documents ({{ doc_rows|length }})</h2>
+    </div>
+    {% if doc_rows %}
+        <div class="table-scroll">
+            <table class="data-table">
+                <thead>
+                    <tr>
+                        <th>Title &amp; File Name</th>
+                        <th>Project &amp; Link</th>
+                        <th>Type</th>
+                        <th>Description</th>
+                        <th>Uploaded By</th>
+                        <th>Upload Date</th>
+                        <th>Actions</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for item in doc_rows %}
+                        {% with doc=item.doc %}
+                        <tr>
+                            <td>
+                                <strong>{{ doc.title }}</strong>
+                                <span class="project-code">{{ doc.filename }}</span>
+                            </td>
+                            <td>
+                                <a href="{% url 'projects:project_detail' doc.project.pk %}" class="project-link">{{ doc.project.name }}</a>
+                                {% if doc.activity %}
+                                    <span class="project-code">Activity: {{ doc.activity.activity_id|default:doc.activity.name }}</span>
+                                {% endif %}
+                                {% if doc.progress_log %}
+                                    <span class="project-code">Progress Log: {{ doc.progress_log.report_date|date:"d-m-Y" }}</span>
+                                {% endif %}
+                            </td>
+                            <td>{{ doc.get_document_type_display }}</td>
+                            <td>{{ doc.notes|default:"—"|truncatewords:14 }}</td>
+                            <td>{{ doc.uploaded_by.display_name|default:"System" }}</td>
+                            <td>{{ doc.created_at|date:"d M Y, H:i" }}</td>
+                            <td>
+                                <div class="action-group">
+                                    <a
+                                        href="{% url 'projects:document_download' doc.pk %}"
+                                        class="panel-link"
+                                        title="Download {{ doc.filename }}"
+                                    >
+                                        Download
+                                    </a>
+                                    {% if item.can_delete %}
+                                        <a
+                                            href="{% url 'projects:document_delete' doc.pk %}"
+                                            class="icon-action icon-action--delete"
+                                            data-doc-delete
+                                            data-delete-url="{% url 'projects:document_delete' doc.pk %}"
+                                            data-doc-title="{{ doc.title }}"
+                                            title="Delete document"
+                                            aria-label="Delete {{ doc.title }}"
+                                        >
+                                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                                <polyline points="3 6 5 6 21 6"/>
+                                                <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
+                                            </svg>
+                                        </a>
+                                    {% endif %}
+                                </div>
+                            </td>
+                        </tr>
+                        {% endwith %}
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    {% else %}
+        <div class="empty-state">No documents uploaded for your authorized projects yet.</div>
+    {% endif %}
+</section>
+
+<!-- Safe Document Deletion Modal -->
+<div class="modal-backdrop" id="docDeleteModal" role="dialog" aria-modal="true" aria-labelledby="docDeleteTitle">
+    <div class="modal-card">
+        <h3 id="docDeleteTitle">Confirm Document Deletion</h3>
+        <p id="docDeleteMessage">Are you sure you want to delete this uploaded file?</p>
+        <form method="post" id="docDeleteForm" action="">
+            {% csrf_token %}
+            <div class="form-actions" style="margin-top:0;justify-content:flex-end;">
+                <button type="button" class="btn-reset" id="docDeleteCancel">Cancel</button>
+                <button type="submit" class="btn-danger">Delete File</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+{{ activity_catalog|json_script:"doc-activity-catalog" }}
+{{ log_catalog|json_script:"doc-log-catalog" }}
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+    const projectSelect = document.getElementById('id_doc_project');
+    const actSelect = document.getElementById('id_doc_activity');
+    const logSelect = document.getElementById('id_doc_progress_log');
+    const actCatalogEl = document.getElementById('doc-activity-catalog');
+    const logCatalogEl = document.getElementById('doc-log-catalog');
+
+    if (projectSelect && actSelect && logSelect && actCatalogEl && logCatalogEl) {
+        const activities = JSON.parse(actCatalogEl.textContent || '[]');
+        const logs = JSON.parse(logCatalogEl.textContent || '[]');
+
+        const repopulate = (selectEl, items, emptyText) => {
+            const current = selectEl.value;
+            const projId = projectSelect.value;
+            selectEl.innerHTML = '';
+            const blank = document.createElement('option');
+            blank.value = '';
+            blank.textContent = emptyText;
+            selectEl.appendChild(blank);
+
+            items.forEach((item) => {
+                if (!projId || String(item.project_id) === String(projId)) {
+                    const opt = document.createElement('option');
+                    opt.value = String(item.id);
+                    opt.textContent = item.label;
+                    if (String(item.id) === String(current)) {
+                        opt.selected = true;
+                    }
+                    selectEl.appendChild(opt);
+                }
+            });
+        };
+
+        const refreshDependentFields = () => {
+            repopulate(actSelect, activities, '---------');
+            repopulate(logSelect, logs, '---------');
+        };
+        projectSelect.addEventListener('change', refreshDependentFields);
+        refreshDependentFields();
+    }
+
+    const fileInput = document.getElementById('id_doc_file');
+    const previewWrap = document.getElementById('docImagePreviewWrap');
+    const previewImg = document.getElementById('docImagePreview');
+    if (fileInput && previewWrap && previewImg) {
+        fileInput.addEventListener('change', () => {
+            const file = fileInput.files && fileInput.files[0];
+            if (file && file.type.startsWith('image/')) {
+                const reader = new FileReader();
+                reader.onload = (e) => {
+                    previewImg.src = e.target.result;
+                    previewWrap.style.display = 'flex';
+                };
+                reader.readAsDataURL(file);
+            } else {
+                previewWrap.style.display = 'none';
+            }
+        });
+    }
+
+    const modal = document.getElementById('docDeleteModal');
+    const form = document.getElementById('docDeleteForm');
+    const msg = document.getElementById('docDeleteMessage');
+    const cancel = document.getElementById('docDeleteCancel');
+    if (modal && form) {
+        document.querySelectorAll('[data-doc-delete]').forEach((btn) => {
+            btn.addEventListener('click', (e) => {
+                e.preventDefault();
+                form.setAttribute('action', btn.getAttribute('data-delete-url'));
+                msg.textContent = `Are you sure you want to permanently delete "${btn.getAttribute('data-doc-title')}"?`;
+                modal.classList.add('is-open');
+            });
+        });
+        cancel.addEventListener('click', () => modal.classList.remove('is-open'));
+        modal.addEventListener('click', (e) => {
+            if (e.target === modal) modal.classList.remove('is-open');
+        });
+    }
+});
+</script>
+{% endblock %}

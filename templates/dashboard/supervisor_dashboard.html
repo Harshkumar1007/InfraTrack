@@ -1,0 +1,218 @@
+{% extends 'dashboard/_base_app.html' %}
+
+{% block header_title %}
+    <h1>Site Supervisor Dashboard</h1>
+    <p>Submit daily progress and track updates</p>
+{% endblock %}
+
+{% block workspace %}
+<section class="sup-action-grid" aria-label="Supervisor Quick Actions">
+    <a href="{% url 'projects:submit_progress' %}" class="sup-action-tile sup-action-tile--blue">
+        <span class="sup-action-icon" aria-hidden="true">
+            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="18" y1="20" x2="18" y2="10"/>
+                <line x1="12" y1="20" x2="12" y2="4"/>
+                <line x1="6" y1="20" x2="6" y2="14"/>
+            </svg>
+        </span>
+        <span class="sup-action-label">Submit Progress</span>
+        <span class="sup-action-sub">Log daily execution quantities</span>
+    </a>
+
+    <a href="{% url 'projects:upload_documents' %}" class="sup-action-tile sup-action-tile--green">
+        <span class="sup-action-icon" aria-hidden="true">
+            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                <polyline points="17 8 12 3 7 8"/>
+                <line x1="12" y1="3" x2="12" y2="15"/>
+            </svg>
+        </span>
+        <span class="sup-action-label">Upload Documents</span>
+        <span class="sup-action-sub">Attach site photos &amp; checklists</span>
+    </a>
+
+    <a href="{% url 'projects:submission_history' %}" class="sup-action-tile sup-action-tile--purple">
+        <span class="sup-action-icon" aria-hidden="true">
+            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="10"/>
+                <polyline points="12 6 12 12 16 14"/>
+            </svg>
+        </span>
+        <span class="sup-action-label">View History</span>
+        <span class="sup-action-sub">{{ pending_count }} pending review</span>
+    </a>
+</section>
+
+<section class="panel-card" style="margin-bottom:22px;">
+    <div class="panel-header">
+        <h2 class="panel-title">Recent Submissions</h2>
+        <a href="{% url 'projects:submission_history' %}" class="panel-link">Full History &rarr;</a>
+    </div>
+    {% if recent_submissions %}
+        <div class="table-scroll">
+            <table class="data-table">
+                <thead>
+                    <tr>
+                        <th>Date</th>
+                        <th>Project</th>
+                        <th>Linked Activity</th>
+                        <th>Quantity</th>
+                        <th>Status</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for log in recent_submissions %}
+                        <tr>
+                            <td>{{ log.report_date|date:"d M Y" }}</td>
+                            <td>
+                                <a href="{% url 'projects:project_detail' log.project.pk %}" class="project-link">
+                                    {{ log.project.name }}
+                                </a>
+                            </td>
+                            <td>
+                                {% if log.activity %}
+                                    {{ log.activity.activity_id }} &ndash; {{ log.activity.name }}
+                                {% else %}
+                                    Pending Link Review
+                                {% endif %}
+                            </td>
+                            <td>{{ log.quantity_completed }} {{ log.activity.unit|default:"" }}</td>
+                            <td>
+                                <span class="status-pill {% if log.status == 'approved' %}status-pill--ontrack{% elif log.status == 'rejected' %}status-pill--delayed{% else %}status-pill--completed{% endif %}">
+                                    {{ log.get_status_display }}
+                                </span>
+                            </td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    {% else %}
+        <div class="empty-state">No progress submissions recorded yet. Use "Submit Progress" to log today's work.</div>
+    {% endif %}
+</section>
+
+<section class="dash-row-two" style="grid-template-columns: 1.25fr 0.95fr;">
+    <article class="panel-card">
+        <div class="panel-header">
+            <h2 class="panel-title">Today's Scheduled Activities ({{ todays_activities|length }})</h2>
+        </div>
+        {% if todays_activities %}
+            <div class="table-scroll">
+                <table class="data-table">
+                    <thead>
+                        <tr>
+                            <th>Activity</th>
+                            <th>Project</th>
+                            <th>Deadline</th>
+                            <th>Status</th>
+                            <th>Action</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for item in todays_activities %}
+                            <tr>
+                                <td>
+                                    <a href="{% url 'projects:project_detail' item.project.pk %}" class="project-link">
+                                        {{ item.activity.name }}
+                                    </a>
+                                    <span class="project-code">{{ item.activity.activity_id }}</span>
+                                </td>
+                                <td>{{ item.project.name }}</td>
+                                <td>{{ item.deadline|date:"d M Y" }}</td>
+                                <td>
+                                    <span class="status-pill {% if item.status_label == 'Delayed' %}status-pill--delayed{% elif item.status_label == 'Completed' %}status-pill--completed{% elif item.status_label == 'In Progress' %}status-pill--inprogress{% else %}status-pill--notstarted{% endif %}">
+                                        {{ item.status_label }}
+                                    </span>
+                                </td>
+                                <td>
+                                    <a href="{% url 'projects:submit_progress' %}?project={{ item.project.pk }}&activity={{ item.activity.pk }}" class="panel-link">
+                                        Log Progress
+                                    </a>
+                                </td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        {% else %}
+            <div class="empty-state">No scheduled activities active or overdue for today on your assigned projects.</div>
+        {% endif %}
+    </article>
+
+    <article class="panel-card">
+        <div class="panel-header">
+            <h2 class="panel-title">Notifications &amp; Pending ({{ pending_count }})</h2>
+            <a href="{% url 'projects:notifications' %}" class="panel-link">All &rarr;</a>
+        </div>
+        {% if recent_notifications %}
+            <ul class="activity-list">
+                {% for event in recent_notifications %}
+                    <li class="activity-item">
+                        <span class="activity-badge activity-badge--{{ event.category }}" aria-hidden="true">
+                            {% if event.category == 'progress' %}P
+                            {% elif event.category == 'alert' %}!
+                            {% else %}U{% endif %}
+                        </span>
+                        <div class="activity-body">
+                            <p class="activity-title">{{ event.title }}</p>
+                            <p class="activity-meta">{{ event.project.name|default:"InfraTrack" }}</p>
+                        </div>
+                        <span class="activity-time">{{ event.created_at|timesince }} ago</span>
+                    </li>
+                {% endfor %}
+            </ul>
+        {% else %}
+            <div class="empty-state">No notifications for your assigned projects yet.</div>
+        {% endif %}
+    </article>
+</section>
+
+<section class="panel-card">
+    <div class="panel-header">
+        <h2 class="panel-title">My Assigned Projects ({{ assigned_project_count }})</h2>
+    </div>
+    {% if assigned_projects %}
+        <div class="table-scroll">
+            <table class="data-table">
+                <thead>
+                    <tr>
+                        <th>Project</th>
+                        <th>Location</th>
+                        <th>Deadline</th>
+                        <th>Status</th>
+                        <th>Progress</th>
+                        <th>Quick Links</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for row in assigned_projects %}
+                        <tr>
+                            <td>
+                                <a href="{% url 'projects:project_detail' row.project.pk %}" class="project-link">{{ row.project.name }}</a>
+                                <span class="project-code">{{ row.project.code }}</span>
+                            </td>
+                            <td>{{ row.project.location|default:"—" }}</td>
+                            <td>{{ row.project.end_date|date:"d M Y" }}</td>
+                            <td>
+                                <span class="status-pill {% if row.health_label == 'Delayed' %}status-pill--delayed{% elif row.health_label == 'On Track' %}status-pill--ontrack{% elif row.health_label == 'Completed' %}status-pill--completed{% else %}status-pill--other{% endif %}">
+                                    {{ row.health_label }}
+                                </span>
+                            </td>
+                            <td>{{ row.actual_progress }}%</td>
+                            <td>
+                                <div class="action-group">
+                                    <a href="{% url 'projects:project_detail' row.project.pk %}" class="panel-link">Schedule</a>
+                                    <a href="{% url 'projects:submit_progress' %}?project={{ row.project.pk }}" class="panel-link">Submit</a>
+                                </div>
+                            </td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    {% else %}
+        <div class="empty-state">You have not been assigned to any projects yet.</div>
+    {% endif %}
+</section>
+{% endblock %}
