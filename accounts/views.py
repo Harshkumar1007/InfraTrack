@@ -17,9 +17,9 @@ from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
 from accounts.decorators import role_required
-from accounts.models import User
-from projects.models import ActivityNotification, Project
-from projects.services import get_accessible_notifications
+from accounts.models import User, UserProfile
+from projects.models import ActivityHistory, ActivityNotification, Project
+from projects.services import get_unread_notification_count, record_activity_history
 
 from .forms import (
     AdminUserCreateForm,
@@ -27,6 +27,7 @@ from .forms import (
     InfraPasswordResetForm,
     InfraSetPasswordForm,
     LoginForm,
+    ProfileSettingsForm,
     RegisterForm,
 )
 
@@ -107,6 +108,14 @@ def register_view(request):
         form = RegisterForm(request.POST)
         if form.is_valid():
             user = form.save()
+            record_activity_history(
+                user,
+                None,
+                'User',
+                user.pk,
+                ActivityHistory.Action.CREATE,
+                f"Registered new account '{user.username}' ({user.get_role_display()}).",
+            )
             ActivityNotification.objects.create(
                 actor=user,
                 category=ActivityNotification.Category.SYSTEM,
@@ -179,15 +188,47 @@ class InfraPasswordResetCompleteView(PasswordResetCompleteView):
 
 @login_required
 def settings_view(request):
-    """Protected workspace settings and user profile overview."""
+    """Protected workspace settings and user profile overview/editor."""
     accessible = Project.objects.for_user(request.user)
-    unread_count = get_accessible_notifications(request.user, accessible).filter(is_read=False).count()
+    unread_count = get_unread_notification_count(request.user, accessible)
+    profile, _ = UserProfile.objects.get_or_create(user=request.user)
+
+    if request.method == 'POST':
+        form = ProfileSettingsForm(request.POST)
+        if form.is_valid():
+            form.save(request.user)
+            record_activity_history(
+                request.user,
+                None,
+                'UserProfile',
+                profile.pk,
+                ActivityHistory.Action.UPDATE,
+                f"Updated profile settings for '{request.user.username}'.",
+            )
+            messages.success(request, 'Profile settings updated successfully.')
+            return redirect('accounts:settings')
+        messages.error(request, 'Please fix the highlighted errors below.')
+    else:
+        form = ProfileSettingsForm(
+            initial={
+                'full_name': request.user.display_name,
+                'phone': request.user.phone,
+                'department': request.user.department,
+                'employee_id': profile.employee_id,
+                'organization': profile.organization,
+                'designation': profile.designation,
+                'bio': profile.bio,
+            }
+        )
+
     return render(
         request,
         'accounts/settings.html',
         {
             'page_title': 'Settings',
             'active_nav': 'settings',
+            'form': form,
+            'profile': profile,
             'unread_notification_count': unread_count,
         },
     )
@@ -198,7 +239,7 @@ def settings_view(request):
 def user_management_view(request):
     """Admin-only user directory with search, role/status filtering, and pagination."""
     accessible = Project.objects.for_user(request.user)
-    unread_count = get_accessible_notifications(request.user, accessible).filter(is_read=False).count()
+    unread_count = get_unread_notification_count(request.user, accessible)
 
     search_query = (request.GET.get('q') or '').strip()
     role_filter = (request.GET.get('role') or '').strip()
@@ -248,12 +289,20 @@ def user_management_view(request):
 def user_create_view(request):
     """Admin-only endpoint to create a new InfraTrack user with assigned role."""
     accessible = Project.objects.for_user(request.user)
-    unread_count = get_accessible_notifications(request.user, accessible).filter(is_read=False).count()
+    unread_count = get_unread_notification_count(request.user, accessible)
 
     if request.method == 'POST':
         form = AdminUserCreateForm(request.POST)
         if form.is_valid():
             new_user = form.save()
+            record_activity_history(
+                request.user,
+                None,
+                'User',
+                new_user.pk,
+                ActivityHistory.Action.CREATE,
+                f"Administrator created user '{new_user.username}' ({new_user.get_role_display()}).",
+            )
             ActivityNotification.objects.create(
                 actor=request.user,
                 recipient=new_user,
@@ -289,7 +338,7 @@ def user_detail_view(request, pk):
     """Admin-only view displaying a user's profile, role, and project assignments."""
     target_user = get_object_or_404(User, pk=pk)
     accessible = Project.objects.for_user(request.user)
-    unread_count = get_accessible_notifications(request.user, accessible).filter(is_read=False).count()
+    unread_count = get_unread_notification_count(request.user, accessible)
 
     managed_projects = Project.objects.filter(manager=target_user)
     supervised_projects = Project.objects.filter(supervisors=target_user)
@@ -314,7 +363,7 @@ def user_edit_view(request, pk):
     """Admin-only endpoint to edit user details, role, and active status."""
     target_user = get_object_or_404(User, pk=pk)
     accessible = Project.objects.for_user(request.user)
-    unread_count = get_accessible_notifications(request.user, accessible).filter(is_read=False).count()
+    unread_count = get_unread_notification_count(request.user, accessible)
 
     previous_role = target_user.role
     previous_active = target_user.is_active
@@ -330,12 +379,29 @@ def user_edit_view(request, pk):
                 changes.append('account activated' if updated_user.is_active else 'account deactivated')
 
             if changes:
+                record_activity_history(
+                    request.user,
+                    None,
+                    'User',
+                    updated_user.pk,
+                    ActivityHistory.Action.UPDATE,
+                    f"Updated user '{updated_user.username}': {', '.join(changes)}.",
+                )
                 ActivityNotification.objects.create(
                     actor=request.user,
                     recipient=updated_user,
                     category=ActivityNotification.Category.SYSTEM,
                     title=f"Account updated for {updated_user.display_name}",
                     message=f"Administrator {request.user.display_name}: {', '.join(changes)}.",
+                )
+            else:
+                record_activity_history(
+                    request.user,
+                    None,
+                    'User',
+                    updated_user.pk,
+                    ActivityHistory.Action.UPDATE,
+                    f"Updated profile details for user '{updated_user.username}'.",
                 )
             messages.success(request, f"User '{updated_user.display_name}' updated successfully.")
             return redirect('accounts:user_management')
@@ -367,12 +433,20 @@ def user_toggle_active_view(request, pk):
         return redirect('accounts:user_management')
 
     accessible = Project.objects.for_user(request.user)
-    unread_count = get_accessible_notifications(request.user, accessible).filter(is_read=False).count()
+    unread_count = get_unread_notification_count(request.user, accessible)
 
     if request.method == 'POST':
         target_user.is_active = not target_user.is_active
         target_user.save(update_fields=['is_active'])
         action_word = 'activated' if target_user.is_active else 'deactivated'
+        record_activity_history(
+            request.user,
+            None,
+            'User',
+            target_user.pk,
+            ActivityHistory.Action.UPDATE,
+            f"User account '{target_user.username}' {action_word}.",
+        )
         ActivityNotification.objects.create(
             actor=request.user,
             recipient=target_user,

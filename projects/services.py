@@ -6,6 +6,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from .models import (
+    ActivityHistory,
     ActivityNotification,
     DailyProgressLog,
     NotificationReadReceipt,
@@ -14,6 +15,52 @@ from .models import (
     ProjectDocument,
     ScheduleActivity,
 )
+
+
+def record_activity_history(user, project, entity_type, entity_id, action, summary, metadata=None):
+    """Persist an immutable ActivityHistory audit entry for project or system actions."""
+    return ActivityHistory.objects.create(
+        user=user if (user and getattr(user, 'is_authenticated', False)) else None,
+        project=project,
+        entity_type=entity_type,
+        entity_id=entity_id,
+        action=action,
+        summary=summary[:255],
+        metadata=metadata or {},
+    )
+
+
+def emit_approaching_deadline_alerts(projects_qs=None, days_ahead=7):
+    """Create deduplicated deadline alerts for non-completed projects ending soon."""
+    today = timezone.localdate()
+    horizon = today + timedelta(days=days_ahead)
+    qs = projects_qs if projects_qs is not None else Project.objects.all()
+    candidates = qs.filter(
+        status__in=[Project.Status.PLANNING, Project.Status.ACTIVE],
+        end_date__gte=today,
+        end_date__lte=horizon,
+    )
+    created_alerts = []
+    for project in candidates:
+        if project.calculate_actual_progress() >= 100.0:
+            continue
+        title = f"Project deadline approaching: '{project.name}'"
+        already_logged = ActivityNotification.objects.filter(
+            project=project,
+            category=ActivityNotification.Category.ALERT,
+            title=title,
+        ).exists()
+        if not already_logged:
+            days_left = (project.end_date - today).days
+            created_alerts.append(
+                ActivityNotification.objects.create(
+                    project=project,
+                    category=ActivityNotification.Category.ALERT,
+                    title=title,
+                    message=f'Project {project.code} is due on {project.end_date:%d-%m-%Y} ({days_left} day(s) left).',
+                )
+            )
+    return created_alerts
 
 
 def can_create_project(user):
@@ -203,11 +250,23 @@ def build_notifications_context(user, query_params, per_page=12):
     preserved = query_params.copy()
     preserved.pop('page', None)
 
+    history_qs = ActivityHistory.objects.select_related('user', 'project')
+    if user.is_superuser or user.role == user.Role.ADMIN:
+        history_qs = history_qs.filter(Q(project__in=accessible) | Q(project__isnull=True))
+    else:
+        history_qs = history_qs.filter(project__in=accessible)
+    if date_from:
+        history_qs = history_qs.filter(created_at__date__gte=date_from)
+    if date_to:
+        history_qs = history_qs.filter(created_at__date__lte=date_to)
+    activity_history_entries = list(history_qs[:20])
+
     return {
         'page_title': 'Notifications & Activity History',
         'active_nav': 'notifications',
         'page_obj': page_obj,
         'notification_rows': page_obj.object_list,
+        'activity_history_entries': activity_history_entries,
         'unread_notification_count': unread_count,
         'category_choices': ActivityNotification.Category.choices,
         'category_filter': category_filter,
@@ -679,7 +738,7 @@ def build_project_listing_context(user, query_params, per_page=8):
     paginator = Paginator(all_rows, per_page)
     page_obj = paginator.get_page(query_params.get('page'))
 
-    unread_count = get_accessible_notifications(user, accessible).filter(is_read=False).count()
+    unread_count = get_unread_notification_count(user, accessible)
 
     preserved_params = query_params.copy()
     preserved_params.pop('page', None)

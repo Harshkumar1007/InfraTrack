@@ -148,4 +148,32 @@
         </div>
     {% endif %}
 </section>
+
+<section class="panel-card" style="margin-top:22px;">
+    <div class="panel-header">
+        <h2 class="panel-title">Recent System &amp; Project Activity History</h2>
+    </div>
+    {% if activity_history_entries %}
+        <ul class="activity-list">
+            {% for entry in activity_history_entries %}
+                <li class="activity-item">
+                    <span class="activity-badge activity-badge--system" aria-hidden="true">{{ entry.get_action_display|slice:":1" }}</span>
+                    <div class="activity-body">
+                        <div style="display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:2px;">
+                            <p class="activity-title" style="margin:0;">{{ entry.summary }}</p>
+                            <span class="status-pill status-pill--other">{{ entry.get_action_display }}</span>
+                        </div>
+                        <p class="activity-meta">
+                            {{ entry.created_at|date:"d M Y, H:i" }}
+                            {% if entry.project %} &bull; {{ entry.project.code }} - {{ entry.project.name }}{% endif %}
+                            {% if entry.user %} &bull; Actor: {{ entry.user.display_name }}{% endif %}
+                        </p>
+                    </div>
+                </li>
+            {% endfor %}
+        </ul>
+    {% else %}
+        <div class="empty-state">No audit history entries recorded in this range yet.</div>
+    {% endif %}
+</section>
 {% endblock %}

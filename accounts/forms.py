@@ -425,3 +425,72 @@ class AdminUserUpdateForm(forms.ModelForm):
         if commit:
             user.save()
         return user
+
+
+class ProfileSettingsForm(forms.Form):
+    """Self-service profile editor that never permits role or privilege escalation."""
+
+    full_name = forms.CharField(
+        label='Full Name',
+        max_length=150,
+        widget=forms.TextInput(attrs={'class': 'form-control'}),
+    )
+    phone = forms.CharField(
+        label='Phone',
+        max_length=20,
+        required=False,
+        widget=forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'Contact number'}),
+    )
+    department = forms.CharField(
+        label='Department',
+        max_length=100,
+        required=False,
+        widget=forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'e.g. Civil Engineering'}),
+    )
+    employee_id = forms.CharField(
+        label='Employee ID',
+        max_length=40,
+        required=False,
+        widget=forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'e.g. EMP-104'}),
+    )
+    organization = forms.CharField(
+        label='Organization',
+        max_length=150,
+        required=False,
+        widget=forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'Organization name'}),
+    )
+    designation = forms.CharField(
+        label='Designation',
+        max_length=100,
+        required=False,
+        widget=forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'e.g. Senior Site Engineer'}),
+    )
+    bio = forms.CharField(
+        label='Bio / Notes',
+        required=False,
+        widget=forms.Textarea(attrs={'class': 'form-control', 'rows': 3, 'placeholder': 'Brief bio'}),
+    )
+
+    def clean_full_name(self):
+        name = ' '.join((self.cleaned_data.get('full_name') or '').split())
+        if len(name) < 2:
+            raise ValidationError('Full name must be at least 2 characters.')
+        return name
+
+    def save(self, user):
+        parts = self.cleaned_data['full_name'].split(None, 1)
+        user.first_name = parts[0]
+        user.last_name = parts[1] if len(parts) > 1 else ''
+        user.phone = (self.cleaned_data.get('phone') or '').strip()
+        user.department = (self.cleaned_data.get('department') or '').strip()
+        user.save(update_fields=['first_name', 'last_name', 'phone', 'department'])
+
+        from accounts.models import UserProfile
+
+        profile, _ = UserProfile.objects.get_or_create(user=user)
+        profile.employee_id = (self.cleaned_data.get('employee_id') or '').strip()
+        profile.organization = (self.cleaned_data.get('organization') or '').strip()
+        profile.designation = (self.cleaned_data.get('designation') or '').strip()
+        profile.bio = (self.cleaned_data.get('bio') or '').strip()
+        profile.save()
+        return user

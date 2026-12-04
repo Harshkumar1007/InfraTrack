@@ -26,8 +26,7 @@ class LoginRequiredMiddleware:
 
         path = request.path_info
         static_prefix = '/' + settings.STATIC_URL.lstrip('/')
-        media_prefix = '/' + settings.MEDIA_URL.lstrip('/')
-        if path.startswith(static_prefix) or path.startswith(media_prefix) or path.startswith('/admin/'):
+        if path.startswith(static_prefix) or path.startswith('/admin/'):
             return self.get_response(request)
 
         try:

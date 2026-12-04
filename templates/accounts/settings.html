@@ -1,21 +1,88 @@
 {% extends 'dashboard/_base_app.html' %}
 
 {% block header_title %}
-    <h1>Settings</h1>
-    <p>Account profile and workspace preferences</p>
+    <div></div>
 {% endblock %}
 
 {% block workspace %}
+<div class="page-header-row">
+    <div>
+        <h1>Settings &amp; Profile</h1>
+        <p class="page-header-sub">Update your contact details and workspace profile information</p>
+    </div>
+    {% if request.user.is_admin_role %}
+        <a href="{% url 'accounts:user_management' %}" class="btn-reset">Manage Users &rarr;</a>
+    {% endif %}
+</div>
+
+<section class="panel-card" style="margin-bottom:20px;">
+    <div class="panel-header">
+        <h2 class="panel-title">Account Identity</h2>
+        <span class="status-pill status-pill--ontrack">{{ request.user.get_role_display }}</span>
+    </div>
+    <div class="overview-meta-strip">
+        <span><strong>Username:</strong> {{ request.user.username }}</span>
+        <span>|</span>
+        <span><strong>Email:</strong> {{ request.user.email }}</span>
+        <span>|</span>
+        <span><strong>Role:</strong> {{ request.user.get_role_display }}</span>
+    </div>
+</section>
+
 <section class="panel-card">
     <div class="panel-header">
-        <h2 class="panel-title">Profile Details</h2>
-        {% if request.user.is_admin_role %}
-            <a href="{% url 'accounts:user_management' %}" class="panel-link">Manage Users &rarr;</a>
-        {% endif %}
+        <h2 class="panel-title">Edit Profile Details</h2>
     </div>
-    <p><strong>Name:</strong> {{ request.user.display_name }}</p>
-    <p><strong>Username:</strong> {{ request.user.username }}</p>
-    <p><strong>Email:</strong> {{ request.user.email }}</p>
-    <p><strong>Role:</strong> {{ request.user.get_role_display }}</p>
+
+    <form method="post" novalidate>
+        {% csrf_token %}
+        <div class="form-grid">
+            <div class="form-field">
+                <label for="{{ form.full_name.id_for_label }}">Full Name <span class="required-star">*</span></label>
+                {{ form.full_name }}
+                {% for err in form.full_name.errors %}<p class="form-error-text">{{ err }}</p>{% endfor %}
+            </div>
+
+            <div class="form-field">
+                <label for="{{ form.phone.id_for_label }}">Phone</label>
+                {{ form.phone }}
+                {% for err in form.phone.errors %}<p class="form-error-text">{{ err }}</p>{% endfor %}
+            </div>
+
+            <div class="form-field">
+                <label for="{{ form.department.id_for_label }}">Department</label>
+                {{ form.department }}
+                {% for err in form.department.errors %}<p class="form-error-text">{{ err }}</p>{% endfor %}
+            </div>
+
+            <div class="form-field">
+                <label for="{{ form.employee_id.id_for_label }}">Employee ID</label>
+                {{ form.employee_id }}
+                {% for err in form.employee_id.errors %}<p class="form-error-text">{{ err }}</p>{% endfor %}
+            </div>
+
+            <div class="form-field">
+                <label for="{{ form.organization.id_for_label }}">Organization</label>
+                {{ form.organization }}
+                {% for err in form.organization.errors %}<p class="form-error-text">{{ err }}</p>{% endfor %}
+            </div>
+
+            <div class="form-field">
+                <label for="{{ form.designation.id_for_label }}">Designation</label>
+                {{ form.designation }}
+                {% for err in form.designation.errors %}<p class="form-error-text">{{ err }}</p>{% endfor %}
+            </div>
+
+            <div class="form-field form-field--full">
+                <label for="{{ form.bio.id_for_label }}">Bio / Notes</label>
+                {{ form.bio }}
+                {% for err in form.bio.errors %}<p class="form-error-text">{{ err }}</p>{% endfor %}
+            </div>
+        </div>
+
+        <div class="form-actions">
+            <button type="submit" class="btn-create" style="border:none;cursor:pointer;">Save Profile</button>
+        </div>
+    </form>
 </section>
 {% endblock %}

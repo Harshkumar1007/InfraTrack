@@ -23,9 +23,12 @@ from .forms import (
 )
 from .linking import link_progress_to_activity
 from .models import (
+    ActivityHistory,
+    ActivityMatch,
     ActivityNotification,
     DailyProgressLog,
     NotificationReadReceipt,
+    ProgressReview,
     Project,
     ProjectDocument,
     ScheduleActivity,
@@ -40,9 +43,11 @@ from .services import (
     can_delete_document,
     can_delete_project,
     can_edit_project,
+    emit_approaching_deadline_alerts,
     get_accessible_activities,
     get_accessible_notifications,
     get_unread_notification_count,
+    record_activity_history,
     sync_project_assignments,
 )
 
@@ -63,7 +68,7 @@ def project_create_view(request):
         raise PermissionDenied('You do not have permission to create projects.')
 
     accessible = Project.objects.for_user(request.user)
-    unread_count = get_accessible_notifications(request.user, accessible).filter(is_read=False).count()
+    unread_count = get_unread_notification_count(request.user, accessible)
 
     if request.method == 'POST':
         form = ProjectForm(request.POST, request.FILES, user=request.user)
@@ -76,6 +81,14 @@ def project_create_view(request):
             form.save_m2m()
             newly_assigned = sync_project_assignments(project, acting_user=request.user)
 
+            record_activity_history(
+                request.user,
+                project,
+                'Project',
+                project.pk,
+                ActivityHistory.Action.CREATE,
+                f"Created project '{project.name}' ({project.code}).",
+            )
             ActivityNotification.objects.create(
                 project=project,
                 actor=request.user,
@@ -84,6 +97,14 @@ def project_create_view(request):
                 message=f'Created project {project.code} ({project.start_date} to {project.end_date}).',
             )
             for assigned_user, role_label in newly_assigned:
+                record_activity_history(
+                    request.user,
+                    project,
+                    'ProjectAssignment',
+                    project.pk,
+                    ActivityHistory.Action.ASSIGN,
+                    f"Assigned {assigned_user.display_name} as {role_label} on {project.code}.",
+                )
                 if assigned_user and assigned_user.pk != request.user.pk:
                     ActivityNotification.objects.create(
                         project=project,
@@ -93,6 +114,7 @@ def project_create_view(request):
                         title=f"Assigned to project '{project.name}' as {role_label}",
                         message=f'You have been assigned to {project.code} - {project.name}.',
                     )
+            emit_approaching_deadline_alerts(Project.objects.filter(pk=project.pk))
             messages.success(request, f"Project '{project.name}' created successfully.")
             return redirect('projects:project_detail', pk=project.pk)
         messages.error(request, 'Please fix the highlighted errors before saving the project.')
@@ -122,13 +144,21 @@ def project_edit_view(request, pk):
         messages.error(request, 'You do not have permission to edit this project.')
         return redirect('projects:project_list')
 
-    unread_count = get_accessible_notifications(request.user, accessible).filter(is_read=False).count()
+    unread_count = get_unread_notification_count(request.user, accessible)
 
     if request.method == 'POST':
         form = ProjectForm(request.POST, request.FILES, instance=project, user=request.user)
         if form.is_valid():
             updated = form.save()
             newly_assigned = sync_project_assignments(updated, acting_user=request.user)
+            record_activity_history(
+                request.user,
+                updated,
+                'Project',
+                updated.pk,
+                ActivityHistory.Action.UPDATE,
+                f"Updated project '{updated.name}' ({updated.get_status_display()}).",
+            )
             ActivityNotification.objects.create(
                 project=updated,
                 actor=request.user,
@@ -137,6 +167,14 @@ def project_edit_view(request, pk):
                 message=f'Updated project details and status ({updated.get_status_display()}).',
             )
             for assigned_user, role_label in newly_assigned:
+                record_activity_history(
+                    request.user,
+                    updated,
+                    'ProjectAssignment',
+                    updated.pk,
+                    ActivityHistory.Action.ASSIGN,
+                    f"Assigned {assigned_user.display_name} as {role_label} on {updated.code}.",
+                )
                 if assigned_user and assigned_user.pk != request.user.pk:
                     ActivityNotification.objects.create(
                         project=updated,
@@ -146,6 +184,7 @@ def project_edit_view(request, pk):
                         title=f"Assigned to project '{updated.name}' as {role_label}",
                         message=f'You have been assigned to {updated.code} - {updated.name}.',
                     )
+            emit_approaching_deadline_alerts(Project.objects.filter(pk=updated.pk))
             messages.success(request, f"Project '{updated.name}' updated successfully.")
             return redirect('projects:project_list')
         messages.error(request, 'Please fix the highlighted errors before updating the project.')
@@ -176,12 +215,21 @@ def project_delete_view(request, pk):
         messages.error(request, 'You do not have permission to delete this project.')
         return redirect('projects:project_list')
 
-    unread_count = get_accessible_notifications(request.user, accessible).filter(is_read=False).count()
+    unread_count = get_unread_notification_count(request.user, accessible)
 
     if request.method == 'POST':
+        project_pk = project.pk
         project_name = project.name
         project_code = project.code
         project.delete()
+        record_activity_history(
+            request.user,
+            None,
+            'Project',
+            project_pk,
+            ActivityHistory.Action.DELETE,
+            f"Deleted project '{project_name}' ({project_code}).",
+        )
         ActivityNotification.objects.create(
             actor=request.user,
             category=ActivityNotification.Category.PROJECT,
@@ -241,8 +289,8 @@ def project_detail_view(request, pk):
         )
 
     logs_qs = project.progress_logs.select_related(
-        'submitted_by', 'activity', 'reviewed_by'
-    ).prefetch_related('documents')
+        'submitted_by', 'activity', 'suggested_activity', 'reviewed_by'
+    ).prefetch_related('documents', 'activity_matches__suggested_activity')
     if request.user.is_site_supervisor_role:
         logs_qs = logs_qs.filter(Q(activity__in=visible_activities) | Q(submitted_by=request.user))
     all_logs = list(logs_qs)
@@ -295,7 +343,7 @@ def activity_create_view(request, pk):
         messages.error(request, 'You do not have permission to add schedule activities to this project.')
         return redirect('projects:project_detail', pk=project.pk)
 
-    unread_count = get_accessible_notifications(request.user, accessible).filter(is_read=False).count()
+    unread_count = get_unread_notification_count(request.user, accessible)
 
     if request.method == 'POST':
         form = ScheduleActivityForm(request.POST, project=project)
@@ -303,6 +351,14 @@ def activity_create_view(request, pk):
             activity = form.save(commit=False)
             activity.project = project
             activity.save()
+            record_activity_history(
+                request.user,
+                project,
+                'ScheduleActivity',
+                activity.pk,
+                ActivityHistory.Action.CREATE,
+                f"Added schedule activity '{activity.name}' ({activity.activity_id}).",
+            )
             ActivityNotification.objects.create(
                 project=project,
                 activity=activity,
@@ -346,12 +402,20 @@ def activity_edit_view(request, pk, act_pk):
         return redirect('projects:project_detail', pk=project.pk)
 
     activity = get_object_or_404(ScheduleActivity, pk=act_pk, project=project)
-    unread_count = get_accessible_notifications(request.user, accessible).filter(is_read=False).count()
+    unread_count = get_unread_notification_count(request.user, accessible)
 
     if request.method == 'POST':
         form = ScheduleActivityForm(request.POST, instance=activity, project=project)
         if form.is_valid():
             updated = form.save()
+            record_activity_history(
+                request.user,
+                project,
+                'ScheduleActivity',
+                updated.pk,
+                ActivityHistory.Action.UPDATE,
+                f"Updated schedule activity '{updated.name}' ({updated.activity_id}).",
+            )
             ActivityNotification.objects.create(
                 project=project,
                 activity=updated,
@@ -393,12 +457,21 @@ def activity_delete_view(request, pk, act_pk):
         return redirect('projects:project_detail', pk=project.pk)
 
     activity = get_object_or_404(ScheduleActivity, pk=act_pk, project=project)
-    unread_count = get_accessible_notifications(request.user, accessible).filter(is_read=False).count()
+    unread_count = get_unread_notification_count(request.user, accessible)
 
     if request.method == 'POST':
+        act_pk_val = activity.pk
         act_name = activity.name
         act_id = activity.activity_id
         activity.delete()
+        record_activity_history(
+            request.user,
+            project,
+            'ScheduleActivity',
+            act_pk_val,
+            ActivityHistory.Action.DELETE,
+            f"Deleted schedule activity '{act_name}' ({act_id}).",
+        )
         ActivityNotification.objects.create(
             project=project,
             actor=request.user,
@@ -437,12 +510,16 @@ def progress_link_review_view(request, pk, log_pk):
     form = ProgressLinkReviewForm(request.POST, project=project)
     if form.is_valid():
         chosen_activity = form.cleaned_data['activity']
+        prev_status = log_entry.status
+        remarks = (request.POST.get('remarks') or '').strip()
         log_entry.activity = chosen_activity
         log_entry.needs_review = False
         log_entry.match_method = DailyProgressLog.MatchMethod.REVIEWED
         log_entry.match_confidence = 1.0
         log_entry.reviewed_by = request.user
         log_entry.reviewed_at = timezone.now()
+        if remarks:
+            log_entry.reviewer_remarks = remarks
         log_entry.save(
             update_fields=[
                 'activity',
@@ -451,7 +528,36 @@ def progress_link_review_view(request, pk, log_pk):
                 'match_confidence',
                 'reviewed_by',
                 'reviewed_at',
+                'reviewer_remarks',
             ]
+        )
+        ActivityMatch.objects.filter(progress_log=log_entry).update(is_selected=False)
+        ActivityMatch.objects.update_or_create(
+            progress_log=log_entry,
+            suggested_activity=chosen_activity,
+            defaults={
+                'confidence_score': 1.0,
+                'match_method': DailyProgressLog.MatchMethod.REVIEWED,
+                'rank': 1,
+                'is_selected': True,
+                'reason': remarks or f'Confirmed by {request.user.display_name}.',
+            },
+        )
+        ProgressReview.objects.create(
+            progress_log=log_entry,
+            reviewer=request.user,
+            previous_status=prev_status,
+            new_status=log_entry.status,
+            assigned_activity=chosen_activity,
+            remarks=remarks or 'Confirmed schedule activity link.',
+        )
+        record_activity_history(
+            request.user,
+            project,
+            'DailyProgressLog',
+            log_entry.pk,
+            ActivityHistory.Action.REVIEW,
+            f"Confirmed schedule link to '{chosen_activity.activity_id}' for {log_entry.report_date} progress log.",
         )
         ActivityNotification.objects.create(
             project=project,
@@ -486,6 +592,7 @@ def progress_log_status_view(request, pk, log_pk):
 
     log_entry = get_object_or_404(DailyProgressLog, pk=log_pk, project=project)
     decision = (request.POST.get('decision') or '').strip().lower()
+    remarks = (request.POST.get('remarks') or '').strip()
     if decision == DailyProgressLog.Status.APPROVED:
         if log_entry.needs_review or log_entry.activity is None:
             messages.error(
@@ -493,10 +600,29 @@ def progress_log_status_view(request, pk, log_pk):
                 'Cannot approve an unlinked or uncertain schedule match. Please confirm its activity link first.',
             )
         else:
+            prev_status = log_entry.status
             log_entry.status = DailyProgressLog.Status.APPROVED
             log_entry.reviewed_by = request.user
             log_entry.reviewed_at = timezone.now()
-            log_entry.save(update_fields=['status', 'reviewed_by', 'reviewed_at'])
+            if remarks:
+                log_entry.reviewer_remarks = remarks
+            log_entry.save(update_fields=['status', 'reviewed_by', 'reviewed_at', 'reviewer_remarks'])
+            ProgressReview.objects.create(
+                progress_log=log_entry,
+                reviewer=request.user,
+                previous_status=prev_status,
+                new_status=log_entry.status,
+                assigned_activity=log_entry.activity,
+                remarks=remarks or 'Approved daily progress submission.',
+            )
+            record_activity_history(
+                request.user,
+                project,
+                'DailyProgressLog',
+                log_entry.pk,
+                ActivityHistory.Action.APPROVE,
+                f"Approved {log_entry.quantity_completed} {log_entry.unit} on {log_entry.activity.activity_id} ({log_entry.report_date}).",
+            )
             ActivityNotification.objects.create(
                 project=project,
                 activity=log_entry.activity,
@@ -509,10 +635,29 @@ def progress_log_status_view(request, pk, log_pk):
             )
             messages.success(request, 'Daily progress submission approved and included in actual progress.')
     elif decision == DailyProgressLog.Status.REJECTED:
+        prev_status = log_entry.status
         log_entry.status = DailyProgressLog.Status.REJECTED
         log_entry.reviewed_by = request.user
         log_entry.reviewed_at = timezone.now()
-        log_entry.save(update_fields=['status', 'reviewed_by', 'reviewed_at'])
+        if remarks:
+            log_entry.reviewer_remarks = remarks
+        log_entry.save(update_fields=['status', 'reviewed_by', 'reviewed_at', 'reviewer_remarks'])
+        ProgressReview.objects.create(
+            progress_log=log_entry,
+            reviewer=request.user,
+            previous_status=prev_status,
+            new_status=log_entry.status,
+            assigned_activity=log_entry.activity,
+            remarks=remarks or 'Rejected daily progress submission.',
+        )
+        record_activity_history(
+            request.user,
+            project,
+            'DailyProgressLog',
+            log_entry.pk,
+            ActivityHistory.Action.REJECT,
+            f"Rejected daily progress log for '{project.name}' ({log_entry.report_date}).",
+        )
         ActivityNotification.objects.create(
             project=project,
             activity=log_entry.activity,
@@ -634,7 +779,7 @@ def analytics_export_csv_view(request):
 def submit_progress_view(request):
     """Submit daily execution progress for an authorized project & schedule activity."""
     accessible = Project.objects.for_user(request.user)
-    unread_count = get_accessible_notifications(request.user, accessible).filter(is_read=False).count()
+    unread_count = get_unread_notification_count(request.user, accessible)
 
     initial = {'report_date': timezone.localdate()}
     proj_param = (request.GET.get('project') or '').strip()
@@ -664,7 +809,9 @@ def submit_progress_view(request):
             if not log.notes and log.work_description:
                 log.notes = log.work_description
 
+            match_candidates = ()
             if log.activity is not None:
+                log.suggested_activity = log.activity
                 log.match_method = DailyProgressLog.MatchMethod.MANUAL
                 log.match_confidence = 1.0
                 log.needs_review = False
@@ -675,14 +822,48 @@ def submit_progress_view(request):
                     raw_text=f'{log.work_description} {log.delay_remarks}'.strip(),
                 )
                 log.activity = match.activity
+                log.suggested_activity = match.activity
                 log.match_method = match.method
                 log.match_confidence = match.confidence
                 log.needs_review = match.needs_review
+                match_candidates = match.candidates
 
             if not log.unit and log.activity is not None:
                 log.unit = log.activity.unit
 
             log.save()
+
+            if log.match_method == DailyProgressLog.MatchMethod.MANUAL and log.activity is not None:
+                ActivityMatch.objects.create(
+                    progress_log=log,
+                    suggested_activity=log.activity,
+                    confidence_score=1.0,
+                    match_method=DailyProgressLog.MatchMethod.MANUAL,
+                    rank=1,
+                    is_selected=True,
+                    reason='Manually selected by submitter.',
+                )
+            else:
+                for rank_idx, cand in enumerate(match_candidates, start=1):
+                    ActivityMatch.objects.create(
+                        progress_log=log,
+                        suggested_activity=cand.activity,
+                        confidence_score=cand.confidence,
+                        match_method=cand.method,
+                        rank=rank_idx,
+                        is_selected=(not log.needs_review and rank_idx == 1),
+                        reason=cand.reason[:255],
+                    )
+
+            record_activity_history(
+                request.user,
+                log.project,
+                'DailyProgressLog',
+                log.pk,
+                ActivityHistory.Action.SUBMIT,
+                f"Submitted {log.quantity_completed} {log.unit} for '{log.project.name}' ({log.get_match_method_display()}).",
+                metadata={'match_confidence': log.match_confidence, 'needs_review': log.needs_review},
+            )
 
             for uploaded_file in supporting_files:
                 is_image = (uploaded_file.content_type or '').startswith('image/')
@@ -782,7 +963,7 @@ def submit_progress_view(request):
 def upload_documents_view(request):
     """Upload, list, and link supporting site documents/images for authorized projects."""
     accessible = Project.objects.for_user(request.user)
-    unread_count = get_accessible_notifications(request.user, accessible).filter(is_read=False).count()
+    unread_count = get_unread_notification_count(request.user, accessible)
 
     initial = {}
     proj_param = (request.GET.get('project') or '').strip()
@@ -809,6 +990,14 @@ def upload_documents_view(request):
             doc = form.save(commit=False)
             doc.uploaded_by = request.user
             doc.save()
+            record_activity_history(
+                request.user,
+                doc.project,
+                'ProjectDocument',
+                doc.pk,
+                ActivityHistory.Action.UPLOAD,
+                f"Uploaded document '{doc.title}' ({doc.filename}).",
+            )
             ActivityNotification.objects.create(
                 project=doc.project,
                 activity=doc.activity,
@@ -888,14 +1077,23 @@ def document_delete_view(request, doc_pk):
         messages.error(request, 'You do not have permission to delete this document.')
         return redirect('projects:upload_documents')
 
-    unread_count = get_accessible_notifications(request.user, accessible).filter(is_read=False).count()
+    unread_count = get_unread_notification_count(request.user, accessible)
 
     if request.method == 'POST':
+        doc_pk_val = doc.pk
         doc_title = doc.title
         doc_project = doc.project
         if doc.file:
             doc.file.delete(save=False)
         doc.delete()
+        record_activity_history(
+            request.user,
+            doc_project,
+            'ProjectDocument',
+            doc_pk_val,
+            ActivityHistory.Action.DELETE,
+            f"Deleted document '{doc_title}' from '{doc_project.name}'.",
+        )
         ActivityNotification.objects.create(
             project=doc_project,
             actor=request.user,
@@ -925,7 +1123,7 @@ def document_delete_view(request, doc_pk):
 def submission_history_view(request):
     """Display submission history scoped to the user's authorized projects."""
     accessible = Project.objects.for_user(request.user)
-    unread_count = get_accessible_notifications(request.user, accessible).filter(is_read=False).count()
+    unread_count = get_unread_notification_count(request.user, accessible)
     submissions = (
         DailyProgressLog.objects.filter(project__in=accessible)
         .select_related('project', 'activity', 'submitted_by')

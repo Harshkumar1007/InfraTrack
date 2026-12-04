@@ -467,3 +467,209 @@ class UserManagementTests(TestCase):
         self.assertTrue(self.admin.is_active)
         self.assertEqual(self.admin.role, User.Role.ADMIN)
 
+
+class ProfileAndAccountExtendedTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.password = 'InfraAccExt!2026'
+        cls.admin = User.objects.create_user(
+            username='ext_admin',
+            email='ext_admin@infratrack.local',
+            password=cls.password,
+            first_name='Ext',
+            last_name='Admin',
+            role=User.Role.ADMIN,
+        )
+        cls.pm = User.objects.create_user(
+            username='ext_pm',
+            email='ext_pm@infratrack.local',
+            password=cls.password,
+            first_name='Ext',
+            last_name='PM',
+            role=User.Role.PROJECT_MANAGER,
+        )
+        cls.sup = User.objects.create_user(
+            username='ext_sup',
+            email='ext_sup@infratrack.local',
+            password=cls.password,
+            first_name='Ext',
+            last_name='Sup',
+            role=User.Role.SITE_SUPERVISOR,
+        )
+
+    def test_root_redirect_anonymous_goes_to_login(self):
+        resp = self.client.get(reverse('accounts:root'))
+        self.assertRedirects(resp, reverse('accounts:login'))
+
+    def test_root_redirect_admin_and_pm_go_to_main_dashboard(self):
+        self.client.force_login(self.admin)
+        self.assertRedirects(self.client.get(reverse('accounts:root')), reverse('dashboard:main_dashboard'))
+        self.client.force_login(self.pm)
+        self.assertRedirects(self.client.get(reverse('accounts:root')), reverse('dashboard:main_dashboard'))
+
+    def test_root_redirect_supervisor_goes_to_supervisor_dashboard(self):
+        self.client.force_login(self.sup)
+        self.assertRedirects(
+            self.client.get(reverse('accounts:root')), reverse('dashboard:supervisor_dashboard')
+        )
+
+    def test_post_login_redirect_view_routes_by_role(self):
+        self.client.force_login(self.pm)
+        self.assertRedirects(
+            self.client.get(reverse('accounts:post_login_redirect')), reverse('dashboard:main_dashboard')
+        )
+        self.client.force_login(self.sup)
+        self.assertRedirects(
+            self.client.get(reverse('accounts:post_login_redirect')),
+            reverse('dashboard:supervisor_dashboard'),
+        )
+
+    def test_login_next_param_blocks_open_redirect(self):
+        resp = self.client.post(
+            reverse('accounts:login'),
+            {'identifier': self.pm.email, 'password': self.password, 'next': 'https://evil.example.com'},
+        )
+        self.assertRedirects(resp, reverse('dashboard:main_dashboard'))
+
+    def test_login_next_param_prevents_supervisor_going_to_main_dashboard(self):
+        resp = self.client.post(
+            reverse('accounts:login'),
+            {'identifier': self.sup.email, 'password': self.password, 'next': '/dashboard/'},
+        )
+        self.assertRedirects(resp, reverse('dashboard:supervisor_dashboard'))
+
+    def test_user_signal_creates_user_profile_automatically(self):
+        from accounts.models import UserProfile
+
+        self.assertTrue(UserProfile.objects.filter(user=self.pm).exists())
+
+    def test_user_save_normalizes_email_lowercase_and_superuser_role(self):
+        su = User.objects.create_superuser(
+            username='su_norm',
+            email='SU.Norm@InfraTrack.LOCAL',
+            password=self.password,
+        )
+        self.assertEqual(su.email, 'su.norm@infratrack.local')
+        self.assertEqual(su.role, User.Role.ADMIN)
+
+    def test_settings_get_displays_profile_and_identity(self):
+        self.client.force_login(self.sup)
+        resp = self.client.get(reverse('accounts:settings'))
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, 'ext_sup')
+        self.assertContains(resp, 'Site Supervisor')
+
+    def test_settings_post_updates_user_and_profile_fields(self):
+        self.client.force_login(self.sup)
+        resp = self.client.post(
+            reverse('accounts:settings'),
+            {
+                'full_name': 'Updated Supervisor',
+                'phone': '9876543210',
+                'department': 'Bridges',
+                'employee_id': 'EMP-88',
+                'organization': 'InfraBuild Corp',
+                'designation': 'Lead Inspector',
+                'bio': '10 years field supervision.',
+            },
+        )
+        self.assertRedirects(resp, reverse('accounts:settings'))
+        self.sup.refresh_from_db()
+        self.assertEqual(self.sup.display_name, 'Updated Supervisor')
+        self.assertEqual(self.sup.phone, '9876543210')
+        self.assertEqual(self.sup.profile.employee_id, 'EMP-88')
+        self.assertEqual(self.sup.profile.organization, 'InfraBuild Corp')
+
+    def test_settings_post_cannot_escalate_role_or_flags(self):
+        self.client.force_login(self.sup)
+        self.client.post(
+            reverse('accounts:settings'),
+            {
+                'full_name': 'Supervisor Attempt',
+                'role': User.Role.ADMIN,
+                'is_superuser': 'true',
+                'is_staff': 'true',
+            },
+        )
+        self.sup.refresh_from_db()
+        self.assertEqual(self.sup.role, User.Role.SITE_SUPERVISOR)
+        self.assertFalse(self.sup.is_superuser)
+        self.assertFalse(self.sup.is_staff)
+
+    def test_settings_post_rejects_short_full_name(self):
+        self.client.force_login(self.sup)
+        resp = self.client.post(reverse('accounts:settings'), {'full_name': 'A'})
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, 'at least 2 characters')
+
+    def test_user_management_status_filter_active_and_inactive(self):
+        inactive = User.objects.create_user(
+            username='ext_inactive',
+            email='ext_inactive@infratrack.local',
+            password=self.password,
+            role=User.Role.SITE_SUPERVISOR,
+            is_active=False,
+        )
+        self.client.force_login(self.admin)
+        resp_inact = self.client.get(reverse('accounts:user_management'), {'status': 'inactive'})
+        self.assertContains(resp_inact, inactive.email)
+        self.assertNotContains(resp_inact, self.pm.email)
+
+    def test_user_management_pagination_respects_ten_per_page(self):
+        for idx in range(11):
+            User.objects.create_user(
+                username=f'pg_user_{idx:02d}',
+                email=f'pg_user_{idx:02d}@infratrack.local',
+                password=self.password,
+                role=User.Role.SITE_SUPERVISOR,
+            )
+        self.client.force_login(self.admin)
+        page1 = self.client.get(reverse('accounts:user_management'))
+        page2 = self.client.get(reverse('accounts:user_management'), {'page': '2'})
+        self.assertEqual(len(page1.context['users']), 10)
+        self.assertGreaterEqual(len(page2.context['users']), 4)
+
+    def test_user_detail_view_lists_managed_and_supervised_projects(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        from projects.models import Project
+
+        today = timezone.localdate()
+        proj = Project.objects.create(
+            name='Assigned Detail Tower',
+            code='ADT-1',
+            start_date=today,
+            end_date=today + timedelta(days=10),
+            manager=self.pm,
+        )
+        proj.supervisors.add(self.sup)
+        self.client.force_login(self.admin)
+        resp = self.client.get(reverse('accounts:user_detail', kwargs={'pk': self.sup.pk}))
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, 'Assigned Detail Tower')
+
+    def test_user_crud_records_activity_history_entries(self):
+        from projects.models import ActivityHistory
+
+        self.client.force_login(self.admin)
+        self.client.post(
+            reverse('accounts:user_create'),
+            {
+                'full_name': 'Audit User',
+                'username': 'audit_u1',
+                'email': 'audit_u1@infratrack.local',
+                'role': User.Role.SITE_SUPERVISOR,
+                'is_active': 'on',
+                'password1': 'AuditPass!2026',
+                'password2': 'AuditPass!2026',
+            },
+        )
+        self.assertTrue(
+            ActivityHistory.objects.filter(
+                entity_type='User',
+                action=ActivityHistory.Action.CREATE,
+                summary__icontains='audit_u1',
+            ).exists()
+        )
+
+

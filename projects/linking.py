@@ -25,12 +25,21 @@ STOPWORDS = {
 
 
 @dataclass(frozen=True)
+class CandidateMatch:
+    activity: ScheduleActivity
+    confidence: float
+    method: str
+    reason: str
+
+
+@dataclass(frozen=True)
 class ScheduleMatchResult:
     activity: ScheduleActivity | None
     confidence: float
     method: str
     needs_review: bool
     reason: str
+    candidates: tuple[CandidateMatch, ...] = ()
 
 
 def _normalize(text: str) -> str:
@@ -71,20 +80,38 @@ def link_progress_to_activity(
         codes = [c.strip().upper() for c in (act.activity_id, act.wbs_code) if c and c.strip()]
         for code in codes:
             if ref_clean and ref_clean == code:
+                reason = f'Exact activity ID match ({code}).'
                 return ScheduleMatchResult(
                     activity=act,
                     confidence=1.0,
                     method=DailyProgressLog.MatchMethod.EXACT_ID,
                     needs_review=False,
-                    reason=f'Exact activity ID match ({code}).',
+                    reason=reason,
+                    candidates=(
+                        CandidateMatch(
+                            activity=act,
+                            confidence=1.0,
+                            method=DailyProgressLog.MatchMethod.EXACT_ID,
+                            reason=reason,
+                        ),
+                    ),
                 )
             if re.search(rf'(?<![A-Z0-9\-]){re.escape(code)}(?![A-Z0-9\-])', combined_upper):
+                reason = f'Matched activity ID "{code}" in progress text.'
                 return ScheduleMatchResult(
                     activity=act,
                     confidence=0.98,
                     method=DailyProgressLog.MatchMethod.EXACT_ID,
                     needs_review=False,
-                    reason=f'Matched activity ID "{code}" in progress text.',
+                    reason=reason,
+                    candidates=(
+                        CandidateMatch(
+                            activity=act,
+                            confidence=0.98,
+                            method=DailyProgressLog.MatchMethod.EXACT_ID,
+                            reason=reason,
+                        ),
+                    ),
                 )
 
     # 2. Intelligent text matching (token overlap + sequence similarity)
@@ -126,6 +153,25 @@ def link_progress_to_activity(
     best_score, best_act = scored[0]
     runner_up_score = scored[1][0] if len(scored) > 1 else 0.0
 
+    top_candidates = tuple(
+        CandidateMatch(
+            activity=cand_act,
+            confidence=cand_score,
+            method=(
+                DailyProgressLog.MatchMethod.TEXT_HIGH
+                if idx == 0 and cand_score >= 0.72 and (cand_score - runner_up_score) >= 0.12
+                else (
+                    DailyProgressLog.MatchMethod.TEXT_UNCERTAIN
+                    if cand_score >= 0.32
+                    else DailyProgressLog.MatchMethod.UNMATCHED
+                )
+            ),
+            reason=f'Text similarity {int(cand_score * 100)}%.',
+        )
+        for idx, (cand_score, cand_act) in enumerate(scored[:3])
+        if cand_score > 0.0
+    )
+
     if best_score >= 0.72 and (best_score - runner_up_score) >= 0.12:
         return ScheduleMatchResult(
             activity=best_act,
@@ -133,6 +179,7 @@ def link_progress_to_activity(
             method=DailyProgressLog.MatchMethod.TEXT_HIGH,
             needs_review=False,
             reason=f'High-confidence text match ({int(best_score * 100)}%).',
+            candidates=top_candidates,
         )
 
     if best_score >= 0.32:
@@ -142,6 +189,7 @@ def link_progress_to_activity(
             method=DailyProgressLog.MatchMethod.TEXT_UNCERTAIN,
             needs_review=True,
             reason=f'Uncertain match ({int(best_score * 100)}% confidence) — requires review.',
+            candidates=top_candidates,
         )
 
     return ScheduleMatchResult(
@@ -150,4 +198,5 @@ def link_progress_to_activity(
         method=DailyProgressLog.MatchMethod.UNMATCHED,
         needs_review=True,
         reason='Low confidence match — manual activity assignment required.',
+        candidates=top_candidates,
     )

@@ -291,7 +291,23 @@
                             <tr>
                                 <td>{{ log.report_date|date:"d-m-Y" }}</td>
                                 <td>{{ log.raw_activity_text|default:log.notes|default:"—" }}</td>
-                                <td>{{ log.activity.name|default:"Unmatched" }}</td>
+                                <td>
+                                    {% if log.activity %}
+                                        {{ log.activity.name }}
+                                    {% elif log.suggested_activity %}
+                                        {{ log.suggested_activity.name }} (Suggested)
+                                    {% else %}
+                                        Unmatched
+                                    {% endif %}
+                                    {% if log.activity_matches.all %}
+                                        <div style="font-size:0.76rem;color:var(--text-muted);margin-top:2px;">
+                                            Candidates:
+                                            {% for cand in log.activity_matches.all %}
+                                                {{ cand.suggested_activity.activity_id }} ({% widthratio cand.confidence_score 1 100 %}%){% if not forloop.last %}, {% endif %}
+                                            {% endfor %}
+                                        </div>
+                                    {% endif %}
+                                </td>
                                 <td>{% widthratio log.match_confidence 1 100 %}%</td>
                                 <td>
                                     <form method="post" action="{% url 'projects:progress_link_review' project.pk log.pk %}" style="display:flex;gap:8px;align-items:center;">
@@ -363,7 +379,14 @@
                                     {% endfor %}
                                 </td>
                                 <td>{{ log.get_status_display }}</td>
-                                <td>{{ log.notes|default:"—" }}</td>
+                                <td>
+                                    {{ log.notes|default:"—" }}
+                                    {% if log.reviewer_remarks %}
+                                        <div style="font-size:0.76rem;color:var(--text-muted);margin-top:2px;">
+                                            Review: {{ log.reviewer_remarks }}
+                                        </div>
+                                    {% endif %}
+                                </td>
                             </tr>
                         {% endfor %}
                     </tbody>

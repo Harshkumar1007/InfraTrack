@@ -1982,6 +1982,895 @@ class Phase3And4IntegrationTests(TestCase):
         )
 
 
+class ExtendedProjectAndScheduleTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.today = timezone.localdate()
+        cls.password = 'ProjExt!2026'
+        cls.admin = User.objects.create_user(
+            username='pe_admin',
+            email='pe_admin@infratrack.local',
+            password=cls.password,
+            role=User.Role.ADMIN,
+        )
+        cls.pm = User.objects.create_user(
+            username='pe_pm',
+            email='pe_pm@infratrack.local',
+            password=cls.password,
+            role=User.Role.PROJECT_MANAGER,
+        )
+        cls.pm_other = User.objects.create_user(
+            username='pe_pm_other',
+            email='pe_pm_other@infratrack.local',
+            password=cls.password,
+            role=User.Role.PROJECT_MANAGER,
+        )
+        cls.sup = User.objects.create_user(
+            username='pe_sup',
+            email='pe_sup@infratrack.local',
+            password=cls.password,
+            role=User.Role.SITE_SUPERVISOR,
+        )
+
+    def test_project_list_pagination_eight_per_page(self):
+        for idx in range(10):
+            Project.objects.create(
+                name=f'Paged Tower {idx:02d}',
+                code=f'PGT-{idx:02d}',
+                location='Delhi',
+                start_date=self.today,
+                end_date=self.today + timedelta(days=30),
+                manager=self.pm,
+                created_by=self.pm,
+            )
+        self.client.force_login(self.pm)
+        p1 = self.client.get(reverse('projects:project_list'))
+        p2 = self.client.get(reverse('projects:project_list'), {'page': '2'})
+        self.assertEqual(len(p1.context['project_rows']), 8)
+        self.assertEqual(len(p2.context['project_rows']), 2)
+
+    def test_project_list_filters_by_status_location_health_and_sort(self):
+        Project.objects.create(
+            name='Alpha Hub',
+            code='FLT-01',
+            location='Pune',
+            status=Project.Status.ACTIVE,
+            start_date=self.today - timedelta(days=20),
+            end_date=self.today - timedelta(days=1),
+            manager=self.pm,
+            created_by=self.pm,
+        )
+        Project.objects.create(
+            name='Beta Depot',
+            code='FLT-02',
+            location='Chennai',
+            status=Project.Status.COMPLETED,
+            start_date=self.today - timedelta(days=20),
+            end_date=self.today - timedelta(days=2),
+            manager=self.pm,
+            created_by=self.pm,
+        )
+        self.client.force_login(self.pm)
+        resp = self.client.get(
+            reverse('projects:project_list'),
+            {'status': Project.Status.ACTIVE, 'location': 'Pune', 'health': 'Delayed', 'sort': 'name'},
+        )
+        self.assertEqual(resp.context['total_matching'], 1)
+        self.assertEqual(resp.context['project_rows'][0]['project'].code, 'FLT-01')
+
+    def test_project_form_rejects_duplicate_case_insensitive_code(self):
+        Project.objects.create(
+            name='Existing Code Project',
+            code='DUP-100',
+            start_date=self.today,
+            end_date=self.today + timedelta(days=15),
+            manager=self.pm,
+        )
+        self.client.force_login(self.pm)
+        resp = self.client.post(
+            reverse('projects:project_create'),
+            {
+                'code': 'dup-100',
+                'name': 'Second Project',
+                'status': Project.Status.ACTIVE,
+                'start_date': self.today.isoformat(),
+                'end_date': (self.today + timedelta(days=10)).isoformat(),
+            },
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, 'already exists')
+
+    def test_project_form_rejects_negative_budget_and_invalid_dates(self):
+        self.client.force_login(self.pm)
+        resp = self.client.post(
+            reverse('projects:project_create'),
+            {
+                'code': 'NEG-1',
+                'name': 'Negative Budget Tower',
+                'status': Project.Status.ACTIVE,
+                'start_date': self.today.isoformat(),
+                'end_date': (self.today - timedelta(days=5)).isoformat(),
+                'budget': '-100.00',
+            },
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, 'Budget cannot be negative')
+        self.assertContains(resp, 'Expected completion date must be on or after the start date')
+
+    def test_project_edit_and_delete_permissions_for_creator_vs_assigned_pm(self):
+        proj = Project.objects.create(
+            name='Managed By PM',
+            code='PERM-1',
+            start_date=self.today,
+            end_date=self.today + timedelta(days=15),
+            manager=self.pm,
+            created_by=self.admin,
+        )
+        # Assigned PM (not creator) can edit, but cannot delete
+        self.client.force_login(self.pm)
+        self.assertEqual(self.client.get(reverse('projects:project_edit', kwargs={'pk': proj.pk})).status_code, 200)
+        del_resp = self.client.post(reverse('projects:project_delete', kwargs={'pk': proj.pk}))
+        self.assertRedirects(del_resp, reverse('projects:project_list'))
+        self.assertTrue(Project.objects.filter(pk=proj.pk).exists())
+
+        # Unrelated PM gets 404
+        self.client.force_login(self.pm_other)
+        self.assertEqual(self.client.get(reverse('projects:project_detail', kwargs={'pk': proj.pk})).status_code, 404)
+
+    def test_project_delete_get_shows_confirm_and_post_deletes(self):
+        proj = Project.objects.create(
+            name='Deletable Project',
+            code='DEL-1',
+            start_date=self.today,
+            end_date=self.today + timedelta(days=15),
+            manager=self.pm,
+            created_by=self.pm,
+        )
+        self.client.force_login(self.pm)
+        url = reverse('projects:project_delete', kwargs={'pk': proj.pk})
+        self.assertEqual(self.client.get(url).status_code, 200)
+        self.assertTrue(Project.objects.filter(pk=proj.pk).exists())
+
+        post_resp = self.client.post(url)
+        self.assertRedirects(post_resp, reverse('projects:project_list'))
+        self.assertFalse(Project.objects.filter(pk=proj.pk).exists())
+        self.assertTrue(
+            ActivityHistory.objects.filter(entity_type='Project', action=ActivityHistory.Action.DELETE).exists()
+        )
+
+    def test_project_detail_tabs_overview_schedule_progress(self):
+        proj = Project.objects.create(
+            name='Tabbed Project',
+            code='TAB-1',
+            description='Detailed bridge scope',
+            start_date=self.today,
+            end_date=self.today + timedelta(days=15),
+            manager=self.pm,
+        )
+        self.client.force_login(self.pm)
+        url = reverse('projects:project_detail', kwargs={'pk': proj.pk})
+        self.assertContains(self.client.get(f'{url}?tab=overview'), 'Detailed bridge scope')
+        self.assertContains(self.client.get(f'{url}?tab=schedule'), 'Construction Schedule')
+        self.assertContains(self.client.get(f'{url}?tab=progress'), 'Daily Progress Records')
+
+    def test_schedule_activity_auto_generates_unique_id(self):
+        proj = Project.objects.create(
+            name='Auto ID Tower',
+            code='AUT',
+            start_date=self.today,
+            end_date=self.today + timedelta(days=15),
+            manager=self.pm,
+        )
+        self.client.force_login(self.pm)
+        self.client.post(
+            reverse('projects:activity_create', kwargs={'pk': proj.pk}),
+            {
+                'name': 'Excavation Phase 1',
+                'planned_start': self.today.isoformat(),
+                'planned_end': (self.today + timedelta(days=5)).isoformat(),
+                'weight': '50',
+            },
+        )
+        act = ScheduleActivity.objects.get(project=proj, name='Excavation Phase 1')
+        self.assertEqual(act.activity_id, 'AUT-A001')
+
+    def test_schedule_activity_rejects_duplicate_activity_id(self):
+        proj = Project.objects.create(
+            name='Dup Act Project',
+            code='DAP',
+            start_date=self.today,
+            end_date=self.today + timedelta(days=20),
+            manager=self.pm,
+        )
+        ScheduleActivity.objects.create(
+            project=proj,
+            activity_id='DAP-A001',
+            name='First Task',
+            planned_start=self.today,
+            planned_end=self.today + timedelta(days=5),
+        )
+        self.client.force_login(self.pm)
+        resp = self.client.post(
+            reverse('projects:activity_create', kwargs={'pk': proj.pk}),
+            {
+                'activity_id': 'dap-a001',
+                'name': 'Second Task',
+                'planned_start': self.today.isoformat(),
+                'planned_end': (self.today + timedelta(days=5)).isoformat(),
+                'weight': '20',
+            },
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, 'already in use')
+
+    def test_schedule_activity_rejects_non_positive_weight_and_negative_qty(self):
+        proj = Project.objects.create(
+            name='Weight Check',
+            code='WTC',
+            start_date=self.today,
+            end_date=self.today + timedelta(days=20),
+            manager=self.pm,
+        )
+        self.client.force_login(self.pm)
+        resp = self.client.post(
+            reverse('projects:activity_create', kwargs={'pk': proj.pk}),
+            {
+                'name': 'Invalid Weight Act',
+                'planned_start': self.today.isoformat(),
+                'planned_end': (self.today + timedelta(days=5)).isoformat(),
+                'planned_quantity': '-5',
+                'weight': '0',
+            },
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, 'weight must be greater than zero')
+        self.assertContains(resp, 'Planned quantity cannot be negative')
+
+    def test_schedule_activity_rejects_start_before_project_start(self):
+        proj = Project.objects.create(
+            name='Date Bounds',
+            code='DBN',
+            start_date=self.today,
+            end_date=self.today + timedelta(days=20),
+            manager=self.pm,
+        )
+        self.client.force_login(self.pm)
+        resp = self.client.post(
+            reverse('projects:activity_create', kwargs={'pk': proj.pk}),
+            {
+                'name': 'Early Activity',
+                'planned_start': (self.today - timedelta(days=2)).isoformat(),
+                'planned_end': (self.today + timedelta(days=3)).isoformat(),
+                'weight': '25',
+            },
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, 'cannot precede project start date')
+
+    def test_schedule_activity_planned_percent_before_during_after_window(self):
+        proj = Project.objects.create(
+            name='Percent Math',
+            code='PCM',
+            start_date=self.today,
+            end_date=self.today + timedelta(days=30),
+        )
+        act = ScheduleActivity.objects.create(
+            project=proj,
+            activity_id='PCM-1',
+            name='Mid Window',
+            planned_start=self.today,
+            planned_end=self.today + timedelta(days=9),  # 10 inclusive days
+        )
+        self.assertEqual(act.planned_percent_at(self.today - timedelta(days=1)), 0.0)
+        self.assertAlmostEqual(act.planned_percent_at(self.today + timedelta(days=4)), 50.0)
+        self.assertEqual(act.planned_percent_at(self.today + timedelta(days=9)), 100.0)
+
+    def test_schedule_activity_status_transitions_not_started_in_progress_completed_delayed(self):
+        proj = Project.objects.create(
+            name='Status Transitions',
+            code='STT',
+            start_date=self.today - timedelta(days=20),
+            end_date=self.today + timedelta(days=40),
+        )
+        future_act = ScheduleActivity.objects.create(
+            project=proj,
+            activity_id='STT-1',
+            name='Future Act',
+            planned_start=self.today + timedelta(days=5),
+            planned_end=self.today + timedelta(days=15),
+        )
+        self.assertEqual(future_act.get_activity_status(as_of_date=self.today), 'Not Started')
+
+        active_act = ScheduleActivity.objects.create(
+            project=proj,
+            activity_id='STT-2',
+            name='Started Today Act',
+            planned_start=self.today,
+            planned_end=self.today + timedelta(days=99),  # planned today = 1% -> gap < 5%
+            planned_quantity=Decimal('100.00'),
+        )
+        self.assertEqual(active_act.get_activity_status(as_of_date=self.today), 'In Progress')
+
+        DailyProgressLog.objects.create(
+            project=proj,
+            activity=active_act,
+            report_date=self.today,
+            quantity_completed=Decimal('100.00'),
+            status=DailyProgressLog.Status.APPROVED,
+            needs_review=False,
+        )
+        self.assertEqual(active_act.get_activity_status(as_of_date=self.today), 'Completed')
+
+        late_act = ScheduleActivity.objects.create(
+            project=proj,
+            activity_id='STT-3',
+            name='Late Act',
+            planned_start=self.today - timedelta(days=10),
+            planned_end=self.today - timedelta(days=1),
+        )
+        self.assertEqual(late_act.get_activity_status(as_of_date=self.today), 'Delayed')
+
+    def test_emit_approaching_deadline_alerts_deduplicates_alerts(self):
+        from projects.services import emit_approaching_deadline_alerts
+
+        proj = Project.objects.create(
+            name='Due Soon Culvert',
+            code='DUE-1',
+            status=Project.Status.ACTIVE,
+            start_date=self.today - timedelta(days=10),
+            end_date=self.today + timedelta(days=3),
+            manager=self.pm,
+        )
+        first = emit_approaching_deadline_alerts(Project.objects.filter(pk=proj.pk), days_ahead=7)
+        second = emit_approaching_deadline_alerts(Project.objects.filter(pk=proj.pk), days_ahead=7)
+        self.assertEqual(len(first), 1)
+        self.assertEqual(len(second), 0)
+        self.assertEqual(
+            ActivityNotification.objects.filter(
+                project=proj, category=ActivityNotification.Category.ALERT
+            ).count(),
+            1,
+        )
+
+
+class IntelligentLinkingAndRuntimeAuditTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.today = timezone.localdate()
+        cls.password = 'LinkAudit!2026'
+        cls.pm = User.objects.create_user(
+            username='la_pm',
+            email='la_pm@infratrack.local',
+            password=cls.password,
+            role=User.Role.PROJECT_MANAGER,
+        )
+        cls.sup = User.objects.create_user(
+            username='la_sup',
+            email='la_sup@infratrack.local',
+            password=cls.password,
+            role=User.Role.SITE_SUPERVISOR,
+        )
+        cls.project = Project.objects.create(
+            name='Metro Viaduct',
+            code='MVD',
+            status=Project.Status.ACTIVE,
+            start_date=cls.today - timedelta(days=5),
+            end_date=cls.today + timedelta(days=45),
+            manager=cls.pm,
+            created_by=cls.pm,
+        )
+        cls.project.supervisors.add(cls.sup)
+        from projects.services import sync_project_assignments
+
+        sync_project_assignments(cls.project, acting_user=cls.pm)
+
+        cls.act_piling = ScheduleActivity.objects.create(
+            project=cls.project,
+            activity_id='MVD-A001',
+            wbs_code='WBS-1.1',
+            name='Foundation Piling',
+            description='Deep bore pile drilling and concrete pour',
+            planned_start=cls.today,
+            planned_end=cls.today + timedelta(days=15),
+            planned_quantity=Decimal('100.00'),
+            unit='piles',
+            weight=Decimal('50.00'),
+            assigned_supervisor=cls.sup,
+        )
+        cls.act_girder = ScheduleActivity.objects.create(
+            project=cls.project,
+            activity_id='MVD-A002',
+            wbs_code='WBS-1.2',
+            name='Precast Girder Launching',
+            description='Segmental box girder crane erection',
+            planned_start=cls.today + timedelta(days=5),
+            planned_end=cls.today + timedelta(days=30),
+            planned_quantity=Decimal('20.00'),
+            unit='girders',
+            weight=Decimal('50.00'),
+            assigned_supervisor=cls.sup,
+        )
+
+    def test_linking_exact_wbs_code_returns_confidence_one(self):
+        from projects.linking import link_progress_to_activity
+
+        res = link_progress_to_activity(self.project, activity_ref='wbs-1.2', raw_text='Completed 2 spans')
+        self.assertEqual(res.activity, self.act_girder)
+        self.assertEqual(res.confidence, 1.0)
+        self.assertEqual(res.method, DailyProgressLog.MatchMethod.EXACT_ID)
+        self.assertFalse(res.needs_review)
+
+    def test_linking_exact_id_embedded_in_description_returns_098(self):
+        from projects.linking import link_progress_to_activity
+
+        res = link_progress_to_activity(
+            self.project, activity_ref='', raw_text='Completed drilling under MVD-A001 today'
+        )
+        self.assertEqual(res.activity, self.act_piling)
+        self.assertEqual(res.confidence, 0.98)
+        self.assertFalse(res.needs_review)
+
+    def test_linking_empty_project_activities_returns_unmatched_review(self):
+        from projects.linking import link_progress_to_activity
+
+        empty_proj = Project.objects.create(
+            name='Empty Schedule',
+            code='EMP-S',
+            start_date=self.today,
+            end_date=self.today + timedelta(days=10),
+        )
+        res = link_progress_to_activity(empty_proj, raw_text='Excavation done')
+        self.assertIsNone(res.activity)
+        self.assertEqual(res.method, DailyProgressLog.MatchMethod.UNMATCHED)
+        self.assertTrue(res.needs_review)
+
+    def test_linking_empty_query_returns_unmatched_review(self):
+        from projects.linking import link_progress_to_activity
+
+        res = link_progress_to_activity(self.project, activity_ref='   ', raw_text='')
+        self.assertIsNone(res.activity)
+        self.assertEqual(res.method, DailyProgressLog.MatchMethod.UNMATCHED)
+        self.assertTrue(res.needs_review)
+
+    def test_linking_close_tie_between_two_activities_flags_review(self):
+        from projects.linking import link_progress_to_activity
+
+        tie_proj = Project.objects.create(
+            name='Tie Project',
+            code='TIE-1',
+            start_date=self.today,
+            end_date=self.today + timedelta(days=10),
+        )
+        ScheduleActivity.objects.create(
+            project=tie_proj,
+            activity_id='TIE-1',
+            name='North Tower Concrete Slab',
+            planned_start=self.today,
+            planned_end=self.today + timedelta(days=5),
+        )
+        ScheduleActivity.objects.create(
+            project=tie_proj,
+            activity_id='TIE-2',
+            name='South Tower Concrete Slab',
+            planned_start=self.today,
+            planned_end=self.today + timedelta(days=5),
+        )
+        res = link_progress_to_activity(tie_proj, raw_text='Tower Concrete Slab curing')
+        self.assertTrue(res.needs_review)
+
+    def test_submit_progress_rejects_zero_quantity_and_increment(self):
+        self.client.force_login(self.sup)
+        resp = self.client.post(
+            reverse('projects:submit_progress'),
+            {
+                'project': self.project.pk,
+                'activity': self.act_piling.pk,
+                'report_date': self.today.isoformat(),
+                'quantity_completed': '0',
+                'progress_increment': '0',
+                'work_description': 'Prepared equipment only',
+            },
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, 'positive quantity completed')
+
+    def test_submit_progress_persists_activity_match_and_history_manual(self):
+        self.client.force_login(self.sup)
+        resp = self.client.post(
+            reverse('projects:submit_progress'),
+            {
+                'project': self.project.pk,
+                'activity': self.act_piling.pk,
+                'report_date': self.today.isoformat(),
+                'quantity_completed': '15',
+                'unit': 'piles',
+                'work_description': 'Completed 15 bore piles on pier 2',
+            },
+        )
+        self.assertRedirects(resp, reverse('dashboard:supervisor_dashboard'))
+        log = DailyProgressLog.objects.filter(
+            project=self.project, work_description='Completed 15 bore piles on pier 2'
+        ).latest('id')
+        match = ActivityMatch.objects.get(progress_log=log)
+        self.assertEqual(match.suggested_activity, self.act_piling)
+        self.assertTrue(match.is_selected)
+        self.assertTrue(
+            ActivityHistory.objects.filter(
+                project=self.project,
+                entity_type='DailyProgressLog',
+                entity_id=log.pk,
+                action=ActivityHistory.Action.SUBMIT,
+            ).exists()
+        )
+
+    def test_submit_progress_persists_ranked_candidates_and_history_auto(self):
+        self.client.force_login(self.sup)
+        self.client.post(
+            reverse('projects:submit_progress'),
+            {
+                'project': self.project.pk,
+                'activity': '',
+                'report_date': self.today.isoformat(),
+                'quantity_completed': '5',
+                'work_description': 'Piling and bore pour work progress',
+            },
+        )
+        log = DailyProgressLog.objects.filter(
+            project=self.project, work_description='Piling and bore pour work progress'
+        ).latest('id')
+        self.assertGreaterEqual(ActivityMatch.objects.filter(progress_log=log).count(), 1)
+        self.assertIsNotNone(log.suggested_activity)
+
+    def test_progress_link_review_updates_activity_match_creates_review_and_history(self):
+        log = DailyProgressLog.objects.create(
+            project=self.project,
+            activity=self.act_girder,
+            suggested_activity=self.act_girder,
+            submitted_by=self.sup,
+            report_date=self.today,
+            quantity_completed=Decimal('10.00'),
+            work_description='Ambiguous span work',
+            match_method=DailyProgressLog.MatchMethod.TEXT_UNCERTAIN,
+            match_confidence=0.45,
+            needs_review=True,
+            status=DailyProgressLog.Status.SUBMITTED,
+        )
+        ActivityMatch.objects.create(
+            progress_log=log,
+            suggested_activity=self.act_girder,
+            confidence_score=Decimal('0.4500'),
+            match_method=DailyProgressLog.MatchMethod.TEXT_UNCERTAIN,
+            rank=1,
+            is_selected=False,
+        )
+        self.client.force_login(self.pm)
+        self.client.post(
+            reverse('projects:progress_link_review', kwargs={'pk': self.project.pk, 'log_pk': log.pk}),
+            {'activity': self.act_piling.pk, 'remarks': 'Reassigned to piling team'},
+        )
+        log.refresh_from_db()
+        self.assertEqual(log.activity, self.act_piling)
+        self.assertFalse(log.needs_review)
+        self.assertFalse(ActivityMatch.objects.get(progress_log=log, suggested_activity=self.act_girder).is_selected)
+        self.assertTrue(ActivityMatch.objects.get(progress_log=log, suggested_activity=self.act_piling).is_selected)
+        self.assertEqual(ProgressReview.objects.filter(progress_log=log).count(), 1)
+        self.assertTrue(
+            ActivityHistory.objects.filter(
+                project=self.project,
+                entity_id=log.pk,
+                action=ActivityHistory.Action.REVIEW,
+            ).exists()
+        )
+
+    def test_progress_approve_and_reject_create_progress_review_and_history(self):
+        log = DailyProgressLog.objects.create(
+            project=self.project,
+            activity=self.act_piling,
+            submitted_by=self.sup,
+            report_date=self.today,
+            quantity_completed=Decimal('20.00'),
+            work_description='Verified concrete pour',
+            needs_review=False,
+            status=DailyProgressLog.Status.SUBMITTED,
+        )
+        self.client.force_login(self.pm)
+        self.client.post(
+            reverse('projects:progress_log_status', kwargs={'pk': self.project.pk, 'log_pk': log.pk}),
+            {'decision': DailyProgressLog.Status.APPROVED, 'remarks': 'Site log verified'},
+        )
+        log.refresh_from_db()
+        self.assertEqual(log.status, DailyProgressLog.Status.APPROVED)
+        self.assertEqual(log.reviewer_remarks, 'Site log verified')
+        self.assertTrue(ProgressReview.objects.filter(progress_log=log, new_status=DailyProgressLog.Status.APPROVED).exists())
+        self.assertTrue(
+            ActivityHistory.objects.filter(
+                project=self.project, entity_id=log.pk, action=ActivityHistory.Action.APPROVE
+            ).exists()
+        )
+
+        # Now reject another log
+        log2 = DailyProgressLog.objects.create(
+            project=self.project,
+            activity=self.act_piling,
+            submitted_by=self.sup,
+            report_date=self.today,
+            quantity_completed=Decimal('5.00'),
+            work_description='Duplicate entry',
+            needs_review=False,
+            status=DailyProgressLog.Status.SUBMITTED,
+        )
+        self.client.post(
+            reverse('projects:progress_log_status', kwargs={'pk': self.project.pk, 'log_pk': log2.pk}),
+            {'decision': DailyProgressLog.Status.REJECTED, 'remarks': 'Duplicate submission'},
+        )
+        self.assertTrue(ProgressReview.objects.filter(progress_log=log2, new_status=DailyProgressLog.Status.REJECTED).exists())
+        self.assertTrue(
+            ActivityHistory.objects.filter(
+                project=self.project, entity_id=log2.pk, action=ActivityHistory.Action.REJECT
+            ).exists()
+        )
+
+    def test_progress_cannot_approve_unlinked_or_uncertain_log(self):
+        uncertain = DailyProgressLog.objects.create(
+            project=self.project,
+            activity=None,
+            submitted_by=self.sup,
+            report_date=self.today,
+            quantity_completed=Decimal('10.00'),
+            work_description='Unlinked log',
+            needs_review=True,
+            status=DailyProgressLog.Status.SUBMITTED,
+        )
+        self.client.force_login(self.pm)
+        self.client.post(
+            reverse('projects:progress_log_status', kwargs={'pk': self.project.pk, 'log_pk': uncertain.pk}),
+            {'decision': DailyProgressLog.Status.APPROVED},
+        )
+        uncertain.refresh_from_db()
+        self.assertEqual(uncertain.status, DailyProgressLog.Status.SUBMITTED)
+
+    def test_analytics_csv_export_contains_summary_and_logs_notification(self):
+        self.client.force_login(self.pm)
+        resp = self.client.get(reverse('projects:analytics_export_csv'))
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp['Content-Type'], 'text/csv')
+        body = resp.content.decode('utf-8')
+        self.assertIn('InfraTrack Progress Analytics Report', body)
+        self.assertIn('MVD-A001', body)
+        self.assertTrue(
+            ActivityNotification.objects.filter(category=ActivityNotification.Category.REPORT).exists()
+        )
+
+
+class DocumentsMediaProtectionAndNotificationsTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.today = timezone.localdate()
+        cls.password = 'DocMedia!2026'
+        cls.admin = User.objects.create_user(
+            username='dm_admin',
+            email='dm_admin@infratrack.local',
+            password=cls.password,
+            role=User.Role.ADMIN,
+        )
+        cls.pm = User.objects.create_user(
+            username='dm_pm',
+            email='dm_pm@infratrack.local',
+            password=cls.password,
+            role=User.Role.PROJECT_MANAGER,
+        )
+        cls.sup = User.objects.create_user(
+            username='dm_sup',
+            email='dm_sup@infratrack.local',
+            password=cls.password,
+            role=User.Role.SITE_SUPERVISOR,
+        )
+        cls.outsider = User.objects.create_user(
+            username='dm_outsider',
+            email='dm_outsider@infratrack.local',
+            password=cls.password,
+            role=User.Role.SITE_SUPERVISOR,
+        )
+        cls.proj_a = Project.objects.create(
+            name='Allowed Canal',
+            code='CAN-A',
+            start_date=cls.today,
+            end_date=cls.today + timedelta(days=30),
+            manager=cls.pm,
+            created_by=cls.pm,
+        )
+        cls.proj_a.supervisors.add(cls.sup)
+        cls.proj_b = Project.objects.create(
+            name='Foreign Canal',
+            code='CAN-B',
+            start_date=cls.today,
+            end_date=cls.today + timedelta(days=30),
+            manager=cls.admin,
+            created_by=cls.admin,
+        )
+        cls.act_b = ScheduleActivity.objects.create(
+            project=cls.proj_b,
+            activity_id='CANB-1',
+            name='Foreign Act',
+            planned_start=cls.today,
+            planned_end=cls.today + timedelta(days=10),
+        )
+        cls.log_b = DailyProgressLog.objects.create(
+            project=cls.proj_b,
+            activity=cls.act_b,
+            report_date=cls.today,
+            quantity_completed=Decimal('10.00'),
+        )
+
+    def test_document_upload_rejects_cross_project_activity_or_progress_log(self):
+        with tempfile.TemporaryDirectory() as tmp_media:
+            with override_settings(MEDIA_ROOT=tmp_media):
+                self.client.force_login(self.admin)
+                resp = self.client.post(
+                    reverse('projects:upload_documents'),
+                    {
+                        'project': self.proj_a.pk,
+                        'activity': self.act_b.pk,
+                        'progress_log': self.log_b.pk,
+                        'title': 'Mismatched Doc',
+                        'document_type': ProjectDocument.DocumentType.SITE_REPORT,
+                        'file': SimpleUploadedFile('site.pdf', b'%PDF-1.4', content_type='application/pdf'),
+                    },
+                )
+                self.assertEqual(resp.status_code, 200)
+                self.assertContains(resp, 'does not belong to the chosen project')
+
+    def test_document_upload_defaults_title_to_filename_and_logs_history(self):
+        with tempfile.TemporaryDirectory() as tmp_media:
+            with override_settings(MEDIA_ROOT=tmp_media):
+                self.client.force_login(self.sup)
+                resp = self.client.post(
+                    reverse('projects:upload_documents'),
+                    {
+                        'project': self.proj_a.pk,
+                        'title': '',
+                        'document_type': ProjectDocument.DocumentType.SITE_REPORT,
+                        'file': SimpleUploadedFile('daily_check.txt', b'notes', content_type='text/plain'),
+                    },
+                )
+                self.assertRedirects(resp, reverse('projects:upload_documents'))
+                doc = ProjectDocument.objects.get(project=self.proj_a, title='daily_check.txt')
+                self.assertTrue(
+                    ActivityHistory.objects.filter(
+                        project=self.proj_a,
+                        entity_type='ProjectDocument',
+                        entity_id=doc.pk,
+                        action=ActivityHistory.Action.UPLOAD,
+                    ).exists()
+                )
+
+    def test_document_delete_permissions_for_uploader_pm_and_other_supervisor(self):
+        other_sup = User.objects.create_user(
+            username='dm_sup2',
+            email='dm_sup2@infratrack.local',
+            password=self.password,
+            role=User.Role.SITE_SUPERVISOR,
+        )
+        self.proj_a.supervisors.add(other_sup)
+        with tempfile.TemporaryDirectory() as tmp_media:
+            with override_settings(MEDIA_ROOT=tmp_media):
+                doc = ProjectDocument.objects.create(
+                    project=self.proj_a,
+                    uploaded_by=self.sup,
+                    title='Sup Uploaded',
+                    file=SimpleUploadedFile('rep.txt', b'abc', content_type='text/plain'),
+                )
+                self.client.force_login(other_sup)
+                self.client.post(reverse('projects:document_delete', kwargs={'doc_pk': doc.pk}))
+                self.assertTrue(ProjectDocument.objects.filter(pk=doc.pk).exists())
+
+                self.client.force_login(self.pm)
+                self.client.post(reverse('projects:document_delete', kwargs={'doc_pk': doc.pk}))
+                self.assertFalse(ProjectDocument.objects.filter(pk=doc.pk).exists())
+
+    def test_document_download_returns_404_when_file_missing_on_disk(self):
+        doc = ProjectDocument.objects.create(
+            project=self.proj_a,
+            uploaded_by=self.sup,
+            title='Missing Disk File',
+            file='projects/documents/nonexistent_missing_file.pdf',
+        )
+        self.client.force_login(self.sup)
+        resp = self.client.get(reverse('projects:document_download', kwargs={'doc_pk': doc.pk}))
+        self.assertEqual(resp.status_code, 404)
+
+    def test_protected_media_blocks_anonymous_and_unauthorized_users(self):
+        with tempfile.TemporaryDirectory() as tmp_media:
+            with override_settings(MEDIA_ROOT=tmp_media, DEBUG=True):
+                doc = ProjectDocument.objects.create(
+                    project=self.proj_a,
+                    uploaded_by=self.sup,
+                    title='Protected Media Doc',
+                    file=SimpleUploadedFile('secret_spec.txt', b'top-secret', content_type='text/plain'),
+                )
+                media_url = f'/media/{doc.file.name}'
+
+                # Anonymous user is redirected to login
+                anon_resp = self.client.get(media_url)
+                self.assertEqual(anon_resp.status_code, 302)
+                self.assertIn(reverse('accounts:login'), anon_resp['Location'])
+
+                # Outsider not on proj_a gets 404
+                self.client.force_login(self.outsider)
+                self.assertEqual(self.client.get(media_url).status_code, 404)
+
+    def test_protected_media_allows_authorized_project_member(self):
+        with tempfile.TemporaryDirectory() as tmp_media:
+            with override_settings(MEDIA_ROOT=tmp_media, DEBUG=True):
+                doc = ProjectDocument.objects.create(
+                    project=self.proj_a,
+                    uploaded_by=self.sup,
+                    title='Authorized Media Doc',
+                    file=SimpleUploadedFile('allowed_spec.txt', b'allowed-bytes', content_type='text/plain'),
+                )
+                self.client.force_login(self.sup)
+                resp = self.client.get(f'/media/{doc.file.name}')
+                self.assertEqual(resp.status_code, 200)
+                self.assertEqual(b''.join(resp.streaming_content), b'allowed-bytes')
+
+    def test_unread_notification_badge_respects_read_receipt_across_secondary_views(self):
+        notif = ActivityNotification.objects.create(
+            project=self.proj_a,
+            category=ActivityNotification.Category.PROJECT,
+            title='Shared Badge Test',
+        )
+        NotificationReadReceipt.objects.create(notification=notif, user=self.pm)
+        self.client.force_login(self.pm)
+        for url in (
+            reverse('projects:project_list'),
+            reverse('projects:submit_progress'),
+            reverse('projects:upload_documents'),
+            reverse('accounts:settings'),
+        ):
+            resp = self.client.get(url)
+            self.assertEqual(resp.context['unread_notification_count'], 0)
+
+    def test_mark_single_notification_read_for_other_project_returns_404(self):
+        foreign_notif = ActivityNotification.objects.create(
+            project=self.proj_b,
+            category=ActivityNotification.Category.PROJECT,
+            title='Foreign Project Event',
+        )
+        self.client.force_login(self.sup)
+        resp = self.client.post(
+            reverse('projects:mark_notification_read', kwargs={'notif_pk': foreign_notif.pk})
+        )
+        self.assertEqual(resp.status_code, 404)
+
+    def test_notifications_view_surfaces_activity_history_entries(self):
+        ActivityHistory.objects.create(
+            user=self.pm,
+            project=self.proj_a,
+            entity_type='Project',
+            entity_id=self.proj_a.pk,
+            action=ActivityHistory.Action.CREATE,
+            summary='Audit trail visible in notifications page',
+        )
+        self.client.force_login(self.sup)
+        resp = self.client.get(reverse('projects:notifications'))
+        self.assertContains(resp, 'Audit trail visible in notifications page')
+
+    def test_notifications_view_pagination_twelve_per_page(self):
+        for idx in range(14):
+            ActivityNotification.objects.create(
+                project=self.proj_a,
+                recipient=self.pm,
+                category=ActivityNotification.Category.PROJECT,
+                title=f'Paged Notif {idx:02d}',
+            )
+        self.client.force_login(self.pm)
+        p1 = self.client.get(reverse('projects:notifications'))
+        p2 = self.client.get(reverse('projects:notifications'), {'page': '2'})
+        self.assertEqual(len(p1.context['notification_rows']), 12)
+        self.assertGreaterEqual(len(p2.context['notification_rows']), 2)
+
+
+
 
 
 
