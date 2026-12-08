@@ -61,13 +61,19 @@ flowchart TD
 
 ```text
 .
-├── accounts/          # Custom User model, UserProfile, EmailOrUsernameBackend, auth & user management views
+├── accounts/          # Custom User model, UserProfile, EmailOrUsernameBackend, auth & user management
 ├── dashboard/         # Role-based dashboards (Admin/PM overview and Site Supervisor workspace)
+├── docs/              # Local design assets, DFDs, SRS report, and reference UI mockups (`docs/mockups/`)
+├── documentation/     # Test summaries, user guides, PostgreSQL migration & Render deployment docs
 ├── infratrack/        # Django settings, root URL routing, WSGI/ASGI entrypoints
-├── projects/          # Core models, intelligent linking engine (linking.py), services, forms, views & tests
+├── projects/          # Core models, intelligent linking engine, services, forms, views & tests
 ├── static/            # Local CSS, JS, and bundled Chart.js (v4.4.7) assets
 ├── templates/         # HTML templates across all 13 UI workflows
+├── .env.example       # Environment variable template (safe placeholders only)
+├── Procfile           # Gunicorn web process definition for Render
+├── build.sh           # Render build script (pip install, collectstatic, migrate)
 ├── manage.py
+├── render.yaml        # Render Blueprint (Web Service + Managed PostgreSQL)
 └── requirements.txt
 ```
 
@@ -75,9 +81,9 @@ flowchart TD
 
 ## Tech Stack
 
-- **Backend:** Python 3.14, Django 6.1.3
-- **Database:** SQLite (`db.sqlite3`) via Django ORM (with `CheckConstraint`, `UniqueConstraint`, and indexes; portable to MySQL/PostgreSQL)
-- **Media & Charts:** Pillow 13.0.0, Chart.js 4.4.7 (served locally from `static/js/chart.umd.min.js`)
+- **Backend:** Python 3.14, Django 6.1.4, Gunicorn, WhiteNoise
+- **Database:** PostgreSQL (`psycopg` + `dj-database-url`) in production; SQLite (`db.sqlite3`) local fallback
+- **Media & Charts:** `django-storages` + `boto3` (S3/Cloudflare R2 persistent storage), Pillow 13.0.0, Chart.js 4.4.7 (served locally from `static/js/chart.umd.min.js`)
 - **Frontend:** HTML5, CSS3, Vanilla JavaScript
 
 ---
@@ -118,6 +124,6 @@ flowchart TD
 
 ---
 
-## Production Hardening Notes
+## Production & Render Deployment Notes
 
-`infratrack/settings.py` is currently configured for local development (`DEBUG = True`, SQLite `db.sqlite3`, `console.EmailBackend`). Before deploying to production, configure environment variables for `SECRET_KEY`, `DEBUG=False`, `ALLOWED_HOSTS`, a production database engine (such as MySQL or PostgreSQL), and SMTP email settings.
+`infratrack/settings.py` supports environment-based production configuration (`DEBUG=False`, `SECRET_KEY`, `DATABASE_URL` or `DB_ENGINE=postgresql`, WhiteNoise static files, HTTPS/HSTS security headers, SMTP mailers, and S3-compatible media storage via `AWS_STORAGE_BUCKET_NAME`), while keeping SQLite (`db.sqlite3`) as the local development fallback. See [documentation/DEPLOYMENT_INSTRUCTIONS.md](documentation/DEPLOYMENT_INSTRUCTIONS.md) for Render deployment steps.
