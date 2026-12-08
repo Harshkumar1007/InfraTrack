@@ -25,5 +25,5 @@ def main_dashboard_view(request):
 )
 def supervisor_dashboard_view(request):
     """Protected Site Supervisor Dashboard scoped to assigned projects."""
-    context = build_supervisor_dashboard_context(request.user)
+    context = build_supervisor_dashboard_context(request.user, request.GET)
     return render(request, 'dashboard/supervisor_dashboard.html', context)

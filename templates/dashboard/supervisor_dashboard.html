@@ -39,7 +39,7 @@
             </svg>
         </span>
         <span class="sup-action-label">View History</span>
-        <span class="sup-action-sub">{{ pending_count }} pending review</span>
+        <span class="sup-action-sub">{{ pending_count }} pending review &bull; {{ approved_count }} approved &bull; {{ rejected_count }} rejected</span>
     </a>
 </section>
 
@@ -95,48 +95,141 @@
 <section class="dash-row-two" style="grid-template-columns: 1.25fr 0.95fr;">
     <article class="panel-card">
         <div class="panel-header">
-            <h2 class="panel-title">Today's Scheduled Activities ({{ todays_activities|length }})</h2>
+            <h2 class="panel-title">
+                {% if has_activity_filters %}
+                    Assigned Activities ({{ assigned_activities|length }})
+                {% else %}
+                    Today's Scheduled Activities ({{ todays_activities|length }})
+                {% endif %}
+            </h2>
         </div>
-        {% if todays_activities %}
-            <div class="table-scroll">
-                <table class="data-table">
-                    <thead>
-                        <tr>
-                            <th>Activity</th>
-                            <th>Project</th>
-                            <th>Deadline</th>
-                            <th>Status</th>
-                            <th>Action</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {% for item in todays_activities %}
-                            <tr>
-                                <td>
-                                    <a href="{% url 'projects:project_detail' item.project.pk %}" class="project-link">
-                                        {{ item.activity.name }}
-                                    </a>
-                                    <span class="project-code">{{ item.activity.activity_id }}</span>
-                                </td>
-                                <td>{{ item.project.name }}</td>
-                                <td>{{ item.deadline|date:"d M Y" }}</td>
-                                <td>
-                                    <span class="status-pill {% if item.status_label == 'Delayed' %}status-pill--delayed{% elif item.status_label == 'Completed' %}status-pill--completed{% elif item.status_label == 'In Progress' %}status-pill--inprogress{% else %}status-pill--notstarted{% endif %}">
-                                        {{ item.status_label }}
-                                    </span>
-                                </td>
-                                <td>
-                                    <a href="{% url 'projects:submit_progress' %}?project={{ item.project.pk }}&activity={{ item.activity.pk }}" class="panel-link">
-                                        Log Progress
-                                    </a>
-                                </td>
-                            </tr>
-                        {% endfor %}
-                    </tbody>
-                </table>
+
+        <form method="get" action="{% url 'dashboard:supervisor_dashboard' %}" class="filter-bar" aria-label="Filter Assigned Activities" style="margin-bottom:14px;">
+            <div class="filter-field" style="min-width:140px;">
+                <label for="sup_act_project">Project</label>
+                <select id="sup_act_project" name="project" class="filter-control">
+                    <option value="">All Assigned</option>
+                    {% for proj in filter_projects %}
+                        <option value="{{ proj.pk }}" {% if selected_project_id == proj.pk %}selected{% endif %}>
+                            {{ proj.code }} - {{ proj.name }}
+                        </option>
+                    {% endfor %}
+                </select>
             </div>
+
+            <div class="filter-field" style="min-width:125px;">
+                <label for="sup_act_status">Status</label>
+                <select id="sup_act_status" name="activity_status" class="filter-control">
+                    <option value="">All</option>
+                    <option value="Not Started" {% if activity_status_filter == 'Not Started' %}selected{% endif %}>Not Started</option>
+                    <option value="In Progress" {% if activity_status_filter == 'In Progress' %}selected{% endif %}>In Progress</option>
+                    <option value="Completed" {% if activity_status_filter == 'Completed' %}selected{% endif %}>Completed</option>
+                    <option value="Delayed" {% if activity_status_filter == 'Delayed' %}selected{% endif %}>Delayed</option>
+                </select>
+            </div>
+
+            <div class="filter-field" style="min-width:125px;">
+                <label for="sup_act_from">From</label>
+                <input id="sup_act_from" type="date" name="date_from" value="{{ date_from }}" class="filter-control">
+            </div>
+
+            <div class="filter-field" style="min-width:125px;">
+                <label for="sup_act_to">To</label>
+                <input id="sup_act_to" type="date" name="date_to" value="{{ date_to }}" class="filter-control">
+            </div>
+
+            <div class="filter-actions">
+                <button type="submit" class="btn-filter">Filter</button>
+                {% if has_activity_filters %}
+                    <a href="{% url 'dashboard:supervisor_dashboard' %}" class="btn-reset">Reset</a>
+                {% endif %}
+            </div>
+        </form>
+
+        {% if has_activity_filters %}
+            {% if assigned_activities %}
+                <div class="table-scroll">
+                    <table class="data-table">
+                        <thead>
+                            <tr>
+                                <th>Activity</th>
+                                <th>Project</th>
+                                <th>Deadline</th>
+                                <th>Qty (Plan / Approved)</th>
+                                <th>Status</th>
+                                <th>Action</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for item in assigned_activities %}
+                                <tr>
+                                    <td>
+                                        <a href="{% url 'projects:project_detail' item.project.pk %}" class="project-link">{{ item.activity.name }}</a>
+                                        <span class="project-code">{{ item.activity.activity_id }}</span>
+                                    </td>
+                                    <td>{{ item.project.name }}</td>
+                                    <td>{{ item.deadline|date:"d M Y" }}</td>
+                                    <td>{{ item.activity.planned_quantity|default:"—" }} / {{ item.approved_quantity }} {{ item.activity.unit }} ({{ item.actual_percent }}%)</td>
+                                    <td>
+                                        <span class="status-pill {% if item.status_label == 'Delayed' %}status-pill--delayed{% elif item.status_label == 'Completed' %}status-pill--completed{% elif item.status_label == 'In Progress' %}status-pill--inprogress{% else %}status-pill--notstarted{% endif %}">
+                                            {{ item.status_label }}
+                                        </span>
+                                    </td>
+                                    <td>
+                                        <a href="{% url 'projects:submit_progress' %}?project={{ item.project.pk }}&activity={{ item.activity.pk }}" class="panel-link">
+                                            Log Progress
+                                        </a>
+                                    </td>
+                                </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            {% else %}
+                <div class="empty-state">No assigned activities match the selected filters.</div>
+            {% endif %}
         {% else %}
-            <div class="empty-state">No scheduled activities active or overdue for today on your assigned projects.</div>
+            {% if todays_activities %}
+                <div class="table-scroll">
+                    <table class="data-table">
+                        <thead>
+                            <tr>
+                                <th>Activity</th>
+                                <th>Project</th>
+                                <th>Deadline</th>
+                                <th>Status</th>
+                                <th>Action</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for item in todays_activities %}
+                                <tr>
+                                    <td>
+                                        <a href="{% url 'projects:project_detail' item.project.pk %}" class="project-link">
+                                            {{ item.activity.name }}
+                                        </a>
+                                        <span class="project-code">{{ item.activity.activity_id }}</span>
+                                    </td>
+                                    <td>{{ item.project.name }}</td>
+                                    <td>{{ item.deadline|date:"d M Y" }}</td>
+                                    <td>
+                                        <span class="status-pill {% if item.status_label == 'Delayed' %}status-pill--delayed{% elif item.status_label == 'Completed' %}status-pill--completed{% elif item.status_label == 'In Progress' %}status-pill--inprogress{% else %}status-pill--notstarted{% endif %}">
+                                            {{ item.status_label }}
+                                        </span>
+                                    </td>
+                                    <td>
+                                        <a href="{% url 'projects:submit_progress' %}?project={{ item.project.pk }}&activity={{ item.activity.pk }}" class="panel-link">
+                                            Log Progress
+                                        </a>
+                                    </td>
+                                </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            {% else %}
+                <div class="empty-state">No scheduled activities active or overdue for today on your assigned projects.</div>
+            {% endif %}
         {% endif %}
     </article>
 
@@ -178,6 +271,7 @@
                 <thead>
                     <tr>
                         <th>Project</th>
+                        <th>Manager</th>
                         <th>Location</th>
                         <th>Deadline</th>
                         <th>Status</th>
@@ -192,6 +286,7 @@
                                 <a href="{% url 'projects:project_detail' row.project.pk %}" class="project-link">{{ row.project.name }}</a>
                                 <span class="project-code">{{ row.project.code }}</span>
                             </td>
+                            <td>{{ row.project.manager.display_name|default:"Unassigned" }}</td>
                             <td>{{ row.project.location|default:"—" }}</td>
                             <td>{{ row.project.end_date|date:"d M Y" }}</td>
                             <td>

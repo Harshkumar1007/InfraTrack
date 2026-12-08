@@ -44,6 +44,12 @@
             </div>
 
             <div class="form-field">
+                <label for="{{ form.email.id_for_label }}">Email Address</label>
+                {{ form.email }}
+                {% for err in form.email.errors %}<p class="form-error-text">{{ err }}</p>{% endfor %}
+            </div>
+
+            <div class="form-field">
                 <label for="{{ form.phone.id_for_label }}">Phone</label>
                 {{ form.phone }}
                 {% for err in form.phone.errors %}<p class="form-error-text">{{ err }}</p>{% endfor %}

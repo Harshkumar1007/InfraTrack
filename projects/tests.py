@@ -2629,6 +2629,16 @@ class IntelligentLinkingAndRuntimeAuditTests(TestCase):
         uncertain.refresh_from_db()
         self.assertEqual(uncertain.status, DailyProgressLog.Status.SUBMITTED)
 
+        # Rejecting an unlinked/uncertain false entry directly works and clears needs_review
+        self.client.post(
+            reverse('projects:progress_log_status', kwargs={'pk': self.project.pk, 'log_pk': uncertain.pk}),
+            {'decision': DailyProgressLog.Status.REJECTED, 'remarks': 'Invalid mobilization claim'},
+        )
+        uncertain.refresh_from_db()
+        self.assertEqual(uncertain.status, DailyProgressLog.Status.REJECTED)
+        self.assertFalse(uncertain.needs_review)
+        self.assertEqual(uncertain.reviewer_remarks, 'Invalid mobilization claim')
+
     def test_analytics_csv_export_contains_summary_and_logs_notification(self):
         self.client.force_login(self.pm)
         resp = self.client.get(reverse('projects:analytics_export_csv'))
@@ -2868,6 +2878,447 @@ class DocumentsMediaProtectionAndNotificationsTests(TestCase):
         p2 = self.client.get(reverse('projects:notifications'), {'page': '2'})
         self.assertEqual(len(p1.context['notification_rows']), 12)
         self.assertGreaterEqual(len(p2.context['notification_rows']), 2)
+
+
+class ValidationAndIdempotencyRegressionTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.today = timezone.localdate()
+        cls.password = 'RegFix!2026'
+        cls.pm = User.objects.create_user(
+            username='reg_pm',
+            email='reg_pm@infratrack.local',
+            password=cls.password,
+            role=User.Role.PROJECT_MANAGER,
+        )
+        cls.sup = User.objects.create_user(
+            username='reg_sup',
+            email='reg_sup@infratrack.local',
+            password=cls.password,
+            role=User.Role.SITE_SUPERVISOR,
+        )
+        cls.project = Project.objects.create(
+            name='Validation Bridge',
+            code='VAL-1',
+            status=Project.Status.ACTIVE,
+            start_date=cls.today - timedelta(days=5),
+            end_date=cls.today + timedelta(days=30),
+            manager=cls.pm,
+            created_by=cls.pm,
+        )
+        cls.project.supervisors.add(cls.sup)
+        cls.act = ScheduleActivity.objects.create(
+            project=cls.project,
+            activity_id='VAL-A1',
+            name='Foundation Excavation',
+            planned_start=cls.today - timedelta(days=2),
+            planned_end=cls.today + timedelta(days=10),
+            planned_quantity=Decimal('200.00'),
+            unit='m3',
+            weight=Decimal('100.00'),
+            assigned_supervisor=cls.sup,
+        )
+
+    def test_empty_zero_byte_file_upload_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp_media:
+            with override_settings(MEDIA_ROOT=tmp_media):
+                self.client.force_login(self.sup)
+                empty_file = SimpleUploadedFile('empty.pdf', b'', content_type='application/pdf')
+                resp = self.client.post(
+                    reverse('projects:upload_documents'),
+                    {
+                        'project': self.project.pk,
+                        'title': 'Zero Byte Doc',
+                        'document_type': ProjectDocument.DocumentType.SITE_REPORT,
+                        'file': empty_file,
+                    },
+                )
+                self.assertEqual(resp.status_code, 200)
+                self.assertContains(resp, 'empty')
+                self.assertFalse(ProjectDocument.objects.filter(title='Zero Byte Doc').exists())
+
+                # Also verify 0-byte supporting file on submit_progress is rejected
+                prog_empty = self.client.post(
+                    reverse('projects:submit_progress'),
+                    {
+                        'project': self.project.pk,
+                        'activity': self.act.pk,
+                        'report_date': self.today.isoformat(),
+                        'quantity_completed': '10',
+                        'work_description': 'With zero byte attachment',
+                        'supporting_files': [SimpleUploadedFile('zero.txt', b'', content_type='text/plain')],
+                    },
+                )
+                self.assertEqual(prog_empty.status_code, 200)
+                self.assertContains(prog_empty, 'cannot be empty')
+
+    def test_negative_quantity_with_positive_increment_rejected(self):
+        self.client.force_login(self.sup)
+        resp = self.client.post(
+            reverse('projects:submit_progress'),
+            {
+                'project': self.project.pk,
+                'activity': self.act.pk,
+                'report_date': self.today.isoformat(),
+                'quantity_completed': '-10',
+                'progress_increment': '25',
+                'work_description': 'Negative quantity attempt',
+            },
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, 'cannot be negative')
+        self.assertEqual(DailyProgressLog.objects.filter(project=self.project).count(), 0)
+
+    def test_duplicate_approval_does_not_create_duplicate_review_or_double_count(self):
+        log = DailyProgressLog.objects.create(
+            project=self.project,
+            activity=self.act,
+            submitted_by=self.sup,
+            report_date=self.today,
+            quantity_completed=Decimal('40.00'),
+            unit='m3',
+            work_description='Excavated 40 m3 footing trench',
+            needs_review=False,
+            status=DailyProgressLog.Status.SUBMITTED,
+        )
+        self.client.force_login(self.pm)
+        status_url = reverse(
+            'projects:progress_log_status',
+            kwargs={'pk': self.project.pk, 'log_pk': log.pk},
+        )
+        self.client.post(status_url, {'decision': DailyProgressLog.Status.APPROVED, 'remarks': 'Approved once'})
+        self.client.post(status_url, {'decision': DailyProgressLog.Status.APPROVED, 'remarks': 'Duplicate replay'})
+
+        self.assertEqual(ProgressReview.objects.filter(progress_log=log).count(), 1)
+        self.assertEqual(
+            ActivityHistory.objects.filter(
+                entity_type='DailyProgressLog',
+                entity_id=log.pk,
+                action=ActivityHistory.Action.APPROVE,
+            ).count(),
+            1,
+        )
+        self.assertAlmostEqual(self.act.actual_percent_in_range(), 20.0)
+
+    def test_supervisor_dashboard_filters_by_project_status_and_dates(self):
+        self.client.force_login(self.sup)
+        resp = self.client.get(
+            reverse('dashboard:supervisor_dashboard'),
+            {
+                'project': str(self.project.pk),
+                'activity_status': 'Delayed',
+                'date_from': (self.today - timedelta(days=5)).isoformat(),
+                'date_to': (self.today + timedelta(days=15)).isoformat(),
+            },
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(len(resp.context['assigned_activities']), 1)
+        self.assertEqual(resp.context['assigned_activities'][0]['activity'].pk, self.act.pk)
+
+
+class CityWaterPipelineEndToEndTests(TestCase):
+    """Complete Part 2 end-to-end workflow test using isolated test database accounts."""
+
+    def test_city_water_pipeline_complete_workflow(self):
+        from datetime import date
+
+        password = 'E2EWorkflow!2026'
+
+        # Step 1: Admin logs in and creates/verifies the test users
+        admin_test = User.objects.create_user(
+            username='admin_test',
+            email='admin_test@infratrack.local',
+            password=password,
+            first_name='Admin',
+            last_name='Tester',
+            role=User.Role.ADMIN,
+            is_staff=True,
+        )
+        self.client.force_login(admin_test)
+        self.assertEqual(self.client.get(reverse('dashboard:main_dashboard')).status_code, 200)
+
+        for uname, uemail, fname, role, emp_id in [
+            ('manager_test', 'manager_test@infratrack.local', 'Meera Manager', User.Role.PROJECT_MANAGER, 'EMP-M1'),
+            ('supervisor_test', 'supervisor_test@infratrack.local', 'Surya Supervisor', User.Role.SITE_SUPERVISOR, 'EMP-S1'),
+            ('supervisor_other_test', 'supervisor_other_test@infratrack.local', 'Other Supervisor', User.Role.SITE_SUPERVISOR, 'EMP-S2'),
+        ]:
+            resp = self.client.post(
+                reverse('accounts:user_create'),
+                {
+                    'full_name': fname,
+                    'username': uname,
+                    'email': uemail,
+                    'role': role,
+                    'employee_id': emp_id,
+                    'organization': 'Municipal Works',
+                    'designation': 'Engineer',
+                    'is_active': 'on',
+                    'password1': password,
+                    'password2': password,
+                },
+            )
+            self.assertRedirects(resp, reverse('accounts:user_management'))
+
+        manager_test = User.objects.get(username='manager_test')
+        supervisor_test = User.objects.get(username='supervisor_test')
+        supervisor_other_test = User.objects.get(username='supervisor_other_test')
+        self.assertEqual(manager_test.profile.employee_id, 'EMP-M1')
+        self.assertTrue(supervisor_test.is_active)
+
+        # Step 2: Project Manager creates City Water Pipeline Project, assigns supervisor_test, and creates 3 activities
+        self.client.force_login(manager_test)
+        create_proj_resp = self.client.post(
+            reverse('projects:project_create'),
+            {
+                'code': 'CWP-2026',
+                'name': 'City Water Pipeline Project',
+                'client_organization': 'Municipal Corporation',
+                'location': 'Zone 4 Trunk Line',
+                'status': Project.Status.ACTIVE,
+                'start_date': '2026-12-01',
+                'end_date': '2026-12-31',
+                'budget': '5000000.00',
+                'manager': manager_test.pk,
+                'supervisors': [supervisor_test.pk],
+                'description': '300mm DI trunk water distribution pipeline.',
+            },
+        )
+        project = Project.objects.get(code='CWP-2026')
+        self.assertRedirects(create_proj_resp, reverse('projects:project_detail', kwargs={'pk': project.pk}))
+        self.assertEqual(project.client_organization, 'Municipal Corporation')
+        self.assertTrue(
+            ProjectAssignment.objects.filter(
+                project=project,
+                user=supervisor_test,
+                role_on_project=ProjectAssignment.ProjectRole.SUPERVISOR,
+                is_active=True,
+            ).exists()
+        )
+
+        activities_spec = [
+            ('CWP-A01', 'Excavation', 'Trench excavation for water main', '2026-12-01', '2026-12-10', '500', 'm', '25'),
+            ('CWP-A02', 'Pipe Laying', '300mm DI pipe laying and jointing', '2026-12-05', '2026-12-22', '1000', 'm', '50'),
+            ('CWP-A03', 'Backfilling', 'Sand bedding and trench backfilling', '2026-12-18', '2026-12-31', '500', 'm', '25'),
+        ]
+        for aid, aname, desc, pstart, pend, pqty, unit, wt in activities_spec:
+            act_resp = self.client.post(
+                reverse('projects:activity_create', kwargs={'pk': project.pk}),
+                {
+                    'activity_id': aid,
+                    'name': aname,
+                    'description': desc,
+                    'planned_start': pstart,
+                    'planned_end': pend,
+                    'planned_quantity': pqty,
+                    'unit': unit,
+                    'weight': wt,
+                    'assigned_supervisor': supervisor_test.pk,
+                },
+            )
+            self.assertRedirects(act_resp, reverse('projects:project_detail', kwargs={'pk': project.pk}))
+
+        act_excavation = ScheduleActivity.objects.get(activity_id='CWP-A01')
+        act_pipe = ScheduleActivity.objects.get(activity_id='CWP-A02')
+        act_backfill = ScheduleActivity.objects.get(activity_id='CWP-A03')
+        self.assertEqual(project.activities.count(), 3)
+
+        # Step 3: Site Supervisor checks dashboard (including filtered Assigned Activities), submits daily progress report + evidence
+        self.client.force_login(supervisor_test)
+        sup_dash = self.client.get(reverse('dashboard:supervisor_dashboard'), {'project': str(project.pk)})
+        self.assertContains(sup_dash, 'City Water Pipeline Project')
+        self.assertContains(sup_dash, 'Excavation')
+        self.assertContains(sup_dash, 'Pipe Laying')
+        self.assertContains(sup_dash, 'Backfilling')
+
+        with tempfile.TemporaryDirectory() as tmp_media:
+            with override_settings(MEDIA_ROOT=tmp_media):
+                evidence_file = SimpleUploadedFile(
+                    'chainage_2_400_photo.jpg',
+                    b'\xff\xd8\xff\xe0fake-jpeg-data',
+                    content_type='image/jpeg',
+                )
+                sub_resp = self.client.post(
+                    reverse('projects:submit_progress'),
+                    {
+                        'project': project.pk,
+                        'activity': '',
+                        'report_date': '2026-12-08',
+                        'quantity_completed': '120',
+                        'unit': 'm',
+                        'work_description': 'Completed 120m of 300mm DI pipe laying near chainage 2+400.',
+                        'delay_remarks': 'Minor dewatering ongoing.',
+                        'supporting_files': [evidence_file],
+                    },
+                )
+                self.assertRedirects(sub_resp, reverse('dashboard:supervisor_dashboard'))
+
+                log = DailyProgressLog.objects.get(
+                    project=project,
+                    work_description__icontains='chainage 2+400',
+                )
+                self.assertEqual(log.status, DailyProgressLog.Status.SUBMITTED)
+                self.assertEqual(log.documents.count(), 1)
+                evidence_doc = log.documents.first()
+                # Pending report MUST NOT inflate actual progress yet
+                self.assertEqual(act_pipe.actual_percent_in_range(), 0.0)
+
+                # Step 4: Project Manager reviews progress, confirms Pipe Laying link (if queued), and approves with remarks
+                self.client.force_login(manager_test)
+                detail_prog = self.client.get(
+                    reverse('projects:project_detail', kwargs={'pk': project.pk}) + '?tab=progress'
+                )
+                self.assertContains(detail_prog, '120.00')
+                self.assertContains(detail_prog, 'chainage_2_400_photo.jpg')
+
+                if log.needs_review or log.activity_id != act_pipe.pk:
+                    self.client.post(
+                        reverse(
+                            'projects:progress_link_review',
+                            kwargs={'pk': project.pk, 'log_pk': log.pk},
+                        ),
+                        {'activity': act_pipe.pk, 'remarks': 'Confirmed Pipe Laying task'},
+                    )
+                    log.refresh_from_db()
+
+                self.client.post(
+                    reverse(
+                        'projects:progress_log_status',
+                        kwargs={'pk': project.pk, 'log_pk': log.pk},
+                    ),
+                    {
+                        'decision': DailyProgressLog.Status.APPROVED,
+                        'remarks': 'Chainage 2+400 pipe alignment verified via site photo.',
+                    },
+                )
+
+                # Step 5: Verify Database & Analytics
+                log.refresh_from_db()
+                self.assertEqual(log.status, DailyProgressLog.Status.APPROVED)
+                self.assertEqual(log.activity, act_pipe)
+                self.assertEqual(log.reviewer_remarks, 'Chainage 2+400 pipe alignment verified via site photo.')
+                # 120m / 1000m = 12.0%
+                self.assertAlmostEqual(act_pipe.actual_percent_in_range(), 12.0)
+                self.assertEqual(act_excavation.actual_percent_in_range(), 0.0)
+                self.assertEqual(act_backfill.actual_percent_in_range(), 0.0)
+                self.assertTrue(
+                    ActivityHistory.objects.filter(
+                        project=project,
+                        entity_id=log.pk,
+                        action=ActivityHistory.Action.APPROVE,
+                    ).exists()
+                )
+                analytics_resp = self.client.get(
+                    reverse('projects:analytics'),
+                    {'project': str(project.pk)},
+                )
+                self.assertEqual(analytics_resp.status_code, 200)
+                # Weighted actual across 25% Exc (0) + 50% Pipe (12%) + 25% Backfill (0) = 6.0%
+                self.assertEqual(analytics_resp.context['overall_actual_progress'], 6.0)
+                csv_resp = self.client.get(
+                    reverse('projects:analytics_export_csv'),
+                    {'project': str(project.pk)},
+                )
+                self.assertIn('CWP-A02', csv_resp.content.decode('utf-8'))
+
+                # Step 6: Site Supervisor verifies approved status, remarks, notification, and updated progress
+                self.client.force_login(supervisor_test)
+                hist_resp = self.client.get(reverse('projects:submission_history'))
+                self.assertContains(hist_resp, 'Approved')
+                self.assertContains(hist_resp, 'Chainage 2+400 pipe alignment verified via site photo.')
+                notif_resp = self.client.get(reverse('projects:notifications'))
+                self.assertContains(notif_resp, 'Progress approved')
+                sup_dash_after = self.client.get(
+                    reverse('dashboard:supervisor_dashboard'), {'project': str(project.pk)}
+                )
+                self.assertContains(sup_dash_after, '1000.00 / 120.0 m (12.0%)')
+
+                # Step 7: Rejection Scenario
+                self.client.post(
+                    reverse('projects:submit_progress'),
+                    {
+                        'project': project.pk,
+                        'activity': act_pipe.pk,
+                        'report_date': '2026-12-08',
+                        'quantity_completed': '80',
+                        'unit': 'm',
+                        'work_description': 'Completed 80m pressure testing section.',
+                    },
+                )
+                rej_log = DailyProgressLog.objects.get(
+                    project=project,
+                    work_description='Completed 80m pressure testing section.',
+                )
+                self.client.force_login(manager_test)
+                self.client.post(
+                    reverse(
+                        'projects:progress_log_status',
+                        kwargs={'pk': project.pk, 'log_pk': rej_log.pk},
+                    ),
+                    {
+                        'decision': DailyProgressLog.Status.REJECTED,
+                        'remarks': 'Pressure gauge calibration sheet not attached.',
+                    },
+                )
+                rej_log.refresh_from_db()
+                self.assertEqual(rej_log.status, DailyProgressLog.Status.REJECTED)
+                self.assertAlmostEqual(act_pipe.actual_percent_in_range(), 12.0)
+
+                self.client.force_login(supervisor_test)
+                hist_rej = self.client.get(reverse('projects:submission_history'))
+                self.assertContains(hist_rej, 'Rejected')
+                self.assertContains(hist_rej, 'Pressure gauge calibration sheet not attached.')
+
+                # Step 8: Unauthorized Access checks using supervisor_other_test
+                self.client.force_login(supervisor_other_test)
+                self.assertEqual(
+                    self.client.get(reverse('projects:project_detail', kwargs={'pk': project.pk})).status_code,
+                    404,
+                )
+                self.assertEqual(
+                    self.client.get(reverse('projects:document_download', kwargs={'doc_pk': evidence_doc.pk})).status_code,
+                    404,
+                )
+                self.assertEqual(
+                    self.client.get(f'/media/{evidence_doc.file.name}').status_code,
+                    404,
+                )
+                self.assertRedirects(
+                    self.client.get(
+                        reverse(
+                            'projects:activity_edit',
+                            kwargs={'pk': project.pk, 'act_pk': act_pipe.pk},
+                        )
+                    ),
+                    reverse('dashboard:supervisor_dashboard'),
+                )
+                self.assertRedirects(
+                    self.client.post(
+                        reverse(
+                            'projects:progress_log_status',
+                            kwargs={'pk': project.pk, 'log_pk': rej_log.pk},
+                        ),
+                        {'decision': DailyProgressLog.Status.APPROVED},
+                    ),
+                    reverse('dashboard:supervisor_dashboard'),
+                )
+                unauth_prog = self.client.post(
+                    reverse('projects:submit_progress'),
+                    {
+                        'project': project.pk,
+                        'activity': act_pipe.pk,
+                        'report_date': '2026-12-08',
+                        'quantity_completed': '50',
+                        'work_description': 'Unauthorized submission attempt',
+                    },
+                )
+                self.assertEqual(unauth_prog.status_code, 200)
+                self.assertFalse(
+                    DailyProgressLog.objects.filter(
+                        project=project,
+                        work_description='Unauthorized submission attempt',
+                    ).exists()
+                )
+
 
 
 

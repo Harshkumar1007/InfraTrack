@@ -102,6 +102,18 @@
     </article>
 </section>
 
+<section class="panel-card" style="margin-bottom:22px;padding:12px 18px;" aria-label="Operational Summary">
+    <div class="overview-meta-strip" style="margin:0;">
+        {% if request.user.is_admin_role %}
+            <span><strong>Registered Users:</strong> {{ total_registered_users }}</span>
+            <span>|</span>
+        {% endif %}
+        <span><strong>Pending Progress Reviews:</strong> {{ pending_review_count }}</span>
+        <span>|</span>
+        <span><strong>Activities:</strong> {{ dashboard_activity_summary.total }} total ({{ dashboard_activity_summary.completed }} Completed, {{ dashboard_activity_summary.in_progress }} In Progress, {{ dashboard_activity_summary.delayed }} Delayed)</span>
+    </div>
+</section>
+
 <section class="dash-row-two">
     <article class="panel-card">
         <div class="panel-header">

@@ -310,17 +310,26 @@
                                 </td>
                                 <td>{% widthratio log.match_confidence 1 100 %}%</td>
                                 <td>
-                                    <form method="post" action="{% url 'projects:progress_link_review' project.pk log.pk %}" style="display:flex;gap:8px;align-items:center;">
-                                        {% csrf_token %}
-                                        <select name="activity" class="filter-control" required>
-                                            {% for act in project_activities %}
-                                                <option value="{{ act.pk }}" {% if log.activity_id == act.pk %}selected{% endif %}>
-                                                    {{ act.activity_id }} - {{ act.name }}
-                                                </option>
-                                            {% endfor %}
-                                        </select>
-                                        <button type="submit" class="btn-filter">Confirm Link</button>
-                                    </form>
+                                    <div style="display:flex;flex-direction:column;gap:6px;align-items:flex-start;">
+                                        <form method="post" action="{% url 'projects:progress_link_review' project.pk log.pk %}" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+                                            {% csrf_token %}
+                                            <select name="activity" class="filter-control" required>
+                                                {% for act in project_activities %}
+                                                    <option value="{{ act.pk }}" {% if log.activity_id == act.pk %}selected{% endif %}>
+                                                        {{ act.activity_id }} - {{ act.name }}
+                                                    </option>
+                                                {% endfor %}
+                                            </select>
+                                            <button type="submit" class="btn-filter">Confirm Link</button>
+                                        </form>
+                                        <form method="post" action="{% url 'projects:progress_log_status' project.pk log.pk %}" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+                                            {% csrf_token %}
+                                            <input type="hidden" name="decision" value="rejected">
+                                            <input type="hidden" name="next" value="{{ request.get_full_path }}">
+                                            <input type="text" name="remarks" placeholder="Reason if false / invalid" class="filter-control" style="height:30px;min-width:160px;font-size:0.78rem;padding:2px 8px;">
+                                            <button type="submit" class="btn-danger" style="height:30px;padding:0 12px;font-size:0.78rem;">Reject</button>
+                                        </form>
+                                    </div>
                                 </td>
                             </tr>
                         {% endfor %}
@@ -378,7 +387,37 @@
                                         —
                                     {% endfor %}
                                 </td>
-                                <td>{{ log.get_status_display }}</td>
+                                <td>
+                                    {{ log.get_status_display }}
+                                    {% if can_edit and log.status == 'submitted' and not log.needs_review and log.activity %}
+                                        <div class="action-group" style="margin-top:6px;flex-direction:column;align-items:flex-start;gap:4px;">
+                                            <form method="post" action="{% url 'projects:progress_log_status' project.pk log.pk %}" style="display:flex;gap:4px;align-items:center;">
+                                                {% csrf_token %}
+                                                <input type="hidden" name="decision" value="approved">
+                                                <input type="hidden" name="next" value="{{ request.get_full_path }}">
+                                                <input type="text" name="remarks" placeholder="Remarks" class="filter-control" style="height:28px;min-width:110px;font-size:0.75rem;padding:2px 6px;">
+                                                <button type="submit" class="btn-filter" style="height:28px;padding:0 8px;font-size:0.75rem;">Approve</button>
+                                            </form>
+                                            <form method="post" action="{% url 'projects:progress_log_status' project.pk log.pk %}" style="display:flex;gap:4px;align-items:center;">
+                                                {% csrf_token %}
+                                                <input type="hidden" name="decision" value="rejected">
+                                                <input type="hidden" name="next" value="{{ request.get_full_path }}">
+                                                <input type="text" name="remarks" placeholder="Reason" class="filter-control" style="height:28px;min-width:110px;font-size:0.75rem;padding:2px 6px;">
+                                                <button type="submit" class="btn-danger" style="height:28px;padding:0 8px;font-size:0.75rem;">Reject</button>
+                                            </form>
+                                        </div>
+                                    {% elif can_edit and log.status == 'submitted' %}
+                                        <div class="action-group" style="margin-top:6px;">
+                                            <form method="post" action="{% url 'projects:progress_log_status' project.pk log.pk %}" style="display:flex;gap:4px;align-items:center;">
+                                                {% csrf_token %}
+                                                <input type="hidden" name="decision" value="rejected">
+                                                <input type="hidden" name="next" value="{{ request.get_full_path }}">
+                                                <input type="text" name="remarks" placeholder="Rejection reason" class="filter-control" style="height:28px;min-width:110px;font-size:0.75rem;padding:2px 6px;">
+                                                <button type="submit" class="btn-danger" style="height:28px;padding:0 8px;font-size:0.75rem;">Reject</button>
+                                            </form>
+                                        </div>
+                                    {% endif %}
+                                </td>
                                 <td>
                                     {{ log.notes|default:"—" }}
                                     {% if log.reviewer_remarks %}

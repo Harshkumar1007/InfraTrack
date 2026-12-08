@@ -39,8 +39,11 @@ def validate_uploaded_document(uploaded_file):
         raise ValidationError(
             f'Unsupported file type "{ext or "unknown"}". Allowed: PDF, Office docs, CSV/TXT, and JPG/PNG/WEBP images.'
         )
-    if hasattr(uploaded_file, 'size') and uploaded_file.size > MAX_DOCUMENT_BYTES:
-        raise ValidationError('File size must be 10 MB or smaller.')
+    if hasattr(uploaded_file, 'size'):
+        if uploaded_file.size <= 0:
+            raise ValidationError('Uploaded file cannot be empty (0 bytes).')
+        if uploaded_file.size > MAX_DOCUMENT_BYTES:
+            raise ValidationError('File size must be 10 MB or smaller.')
 
 
 class ProjectForm(forms.ModelForm):
@@ -380,11 +383,15 @@ class DailyProgressSubmissionForm(forms.ModelForm):
 
         if activity and project and activity.project_id != project.id:
             self.add_error('activity', 'Selected activity does not belong to the chosen project.')
-        if qty <= 0 and inc <= 0:
+        if qty < 0:
+            self.add_error('quantity_completed', 'Quantity completed cannot be negative.')
+        elif qty <= 0 and inc <= 0:
             self.add_error(
                 'quantity_completed',
                 'Please enter a positive quantity completed (or progress percentage).',
             )
+        if inc < 0:
+            self.add_error('progress_increment', 'Progress increment cannot be negative.')
         if not desc:
             self.add_error('work_description', 'Please describe the work completed.')
         if not (cleaned.get('unit') or '').strip() and activity is not None:

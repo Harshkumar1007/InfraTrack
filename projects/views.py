@@ -594,7 +594,9 @@ def progress_log_status_view(request, pk, log_pk):
     decision = (request.POST.get('decision') or '').strip().lower()
     remarks = (request.POST.get('remarks') or '').strip()
     if decision == DailyProgressLog.Status.APPROVED:
-        if log_entry.needs_review or log_entry.activity is None:
+        if log_entry.status == DailyProgressLog.Status.APPROVED:
+            messages.info(request, 'This progress submission has already been approved.')
+        elif log_entry.needs_review or log_entry.activity is None:
             messages.error(
                 request,
                 'Cannot approve an unlinked or uncertain schedule match. Please confirm its activity link first.',
@@ -635,40 +637,46 @@ def progress_log_status_view(request, pk, log_pk):
             )
             messages.success(request, 'Daily progress submission approved and included in actual progress.')
     elif decision == DailyProgressLog.Status.REJECTED:
-        prev_status = log_entry.status
-        log_entry.status = DailyProgressLog.Status.REJECTED
-        log_entry.reviewed_by = request.user
-        log_entry.reviewed_at = timezone.now()
-        if remarks:
-            log_entry.reviewer_remarks = remarks
-        log_entry.save(update_fields=['status', 'reviewed_by', 'reviewed_at', 'reviewer_remarks'])
-        ProgressReview.objects.create(
-            progress_log=log_entry,
-            reviewer=request.user,
-            previous_status=prev_status,
-            new_status=log_entry.status,
-            assigned_activity=log_entry.activity,
-            remarks=remarks or 'Rejected daily progress submission.',
-        )
-        record_activity_history(
-            request.user,
-            project,
-            'DailyProgressLog',
-            log_entry.pk,
-            ActivityHistory.Action.REJECT,
-            f"Rejected daily progress log for '{project.name}' ({log_entry.report_date}).",
-        )
-        ActivityNotification.objects.create(
-            project=project,
-            activity=log_entry.activity,
-            progress_log=log_entry,
-            actor=request.user,
-            recipient=log_entry.submitted_by,
-            category=ActivityNotification.Category.ALERT,
-            title=f"Progress submission rejected for '{project.name}'",
-            message=f'Field log from {log_entry.report_date} was rejected by {request.user.display_name}.',
-        )
-        messages.info(request, 'Daily progress submission marked as rejected.')
+        if log_entry.status == DailyProgressLog.Status.REJECTED:
+            messages.info(request, 'This progress submission has already been rejected.')
+        else:
+            prev_status = log_entry.status
+            log_entry.status = DailyProgressLog.Status.REJECTED
+            log_entry.needs_review = False
+            log_entry.reviewed_by = request.user
+            log_entry.reviewed_at = timezone.now()
+            if remarks:
+                log_entry.reviewer_remarks = remarks
+            log_entry.save(
+                update_fields=['status', 'needs_review', 'reviewed_by', 'reviewed_at', 'reviewer_remarks']
+            )
+            ProgressReview.objects.create(
+                progress_log=log_entry,
+                reviewer=request.user,
+                previous_status=prev_status,
+                new_status=log_entry.status,
+                assigned_activity=log_entry.activity,
+                remarks=remarks or 'Rejected daily progress submission.',
+            )
+            record_activity_history(
+                request.user,
+                project,
+                'DailyProgressLog',
+                log_entry.pk,
+                ActivityHistory.Action.REJECT,
+                f"Rejected daily progress log for '{project.name}' ({log_entry.report_date}).",
+            )
+            ActivityNotification.objects.create(
+                project=project,
+                activity=log_entry.activity,
+                progress_log=log_entry,
+                actor=request.user,
+                recipient=log_entry.submitted_by,
+                category=ActivityNotification.Category.ALERT,
+                title=f"Progress submission rejected for '{project.name}'",
+                message=f'Field log from {log_entry.report_date} was rejected by {request.user.display_name}.',
+            )
+            messages.info(request, 'Daily progress submission marked as rejected.')
 
     next_url = request.POST.get('next')
     if next_url and next_url.startswith('/'):

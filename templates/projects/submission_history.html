@@ -19,12 +19,14 @@
             <table class="data-table">
                 <thead>
                     <tr>
-                        <th>Date</th>
+                        <th>Report Date</th>
                         <th>Project</th>
-                        <th>Linked Activity</th>
+                        <th>Description</th>
+                        <th>Matched Activity</th>
                         <th>Quantity</th>
                         <th>Status</th>
-                        <th>Notes</th>
+                        <th>Manager Remarks</th>
+                        <th>Submitted On</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -32,14 +34,27 @@
                         <tr>
                             <td>{{ log.report_date|date:"d M Y" }}</td>
                             <td><a href="{% url 'projects:project_detail' log.project.pk %}" class="project-link">{{ log.project.name }}</a></td>
-                            <td>{{ log.activity.name|default:"Pending Link Review" }}</td>
-                            <td>{{ log.quantity_completed }} {{ log.activity.unit|default:"" }}</td>
+                            <td>{{ log.work_description|default:log.notes|default:"—" }}</td>
+                            <td>
+                                {% if log.activity %}
+                                    <strong>{{ log.activity.activity_id }}</strong> &ndash; {{ log.activity.name }}
+                                {% elif log.suggested_activity %}
+                                    Suggested: {{ log.suggested_activity.name }}
+                                {% else %}
+                                    Pending Link Review
+                                {% endif %}
+                                {% if log.needs_review %}
+                                    <span class="status-pill status-pill--delayed">Needs Review</span>
+                                {% endif %}
+                            </td>
+                            <td>{{ log.quantity_completed }} {{ log.unit|default:log.activity.unit|default:"" }}</td>
                             <td>
                                 <span class="status-pill {% if log.status == 'approved' %}status-pill--ontrack{% elif log.status == 'rejected' %}status-pill--delayed{% else %}status-pill--completed{% endif %}">
                                     {{ log.get_status_display }}
                                 </span>
                             </td>
-                            <td>{{ log.notes|default:"—" }}</td>
+                            <td>{{ log.reviewer_remarks|default:"—" }}</td>
+                            <td>{{ log.created_at|date:"d M Y, H:i" }}</td>
                         </tr>
                     {% endfor %}
                 </tbody>

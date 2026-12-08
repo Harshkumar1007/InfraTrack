@@ -27,10 +27,16 @@ def protected_media_view(request, path):
         project = accessible.filter(cover_image=clean_path).first()
         if project is None or not project.cover_image:
             raise Http404('Image not found.')
-        return serve(request, path, document_root=settings.MEDIA_ROOT)
+        try:
+            return FileResponse(project.cover_image.open('rb'), as_attachment=False)
+        except FileNotFoundError as exc:
+            raise Http404('Image file missing.') from exc
 
     if request.user.is_admin_role:
-        return serve(request, path, document_root=settings.MEDIA_ROOT)
+        from django.core.files.storage import default_storage
+        if not default_storage.exists(clean_path):
+            raise Http404('Media resource not found.')
+        return FileResponse(default_storage.open(clean_path, 'rb'), as_attachment=False)
     raise Http404('Media resource not found.')
 
 

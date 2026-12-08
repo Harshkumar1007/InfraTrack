@@ -299,6 +299,24 @@ class AdminUserCreateForm(UserCreationForm):
         required=False,
         widget=forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'e.g. Civil Engineering'}),
     )
+    employee_id = forms.CharField(
+        label='Employee ID',
+        max_length=40,
+        required=False,
+        widget=forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'e.g. EMP-101'}),
+    )
+    organization = forms.CharField(
+        label='Organization',
+        max_length=150,
+        required=False,
+        widget=forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'e.g. InfraTrack Corp'}),
+    )
+    designation = forms.CharField(
+        label='Designation',
+        max_length=100,
+        required=False,
+        widget=forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'e.g. Site Engineer'}),
+    )
     is_active = forms.BooleanField(
         label='Active Account',
         required=False,
@@ -352,6 +370,13 @@ class AdminUserCreateForm(UserCreationForm):
         user.is_staff = user.role == User.Role.ADMIN
         if commit:
             user.save()
+            from accounts.models import UserProfile
+
+            profile, _ = UserProfile.objects.get_or_create(user=user)
+            profile.employee_id = (self.cleaned_data.get('employee_id') or '').strip()
+            profile.organization = (self.cleaned_data.get('organization') or '').strip()
+            profile.designation = (self.cleaned_data.get('designation') or '').strip()
+            profile.save()
         return user
 
 
@@ -361,6 +386,24 @@ class AdminUserUpdateForm(forms.ModelForm):
     full_name = forms.CharField(
         label='Full Name',
         max_length=150,
+        widget=forms.TextInput(attrs={'class': 'form-control'}),
+    )
+    employee_id = forms.CharField(
+        label='Employee ID',
+        max_length=40,
+        required=False,
+        widget=forms.TextInput(attrs={'class': 'form-control'}),
+    )
+    organization = forms.CharField(
+        label='Organization',
+        max_length=150,
+        required=False,
+        widget=forms.TextInput(attrs={'class': 'form-control'}),
+    )
+    designation = forms.CharField(
+        label='Designation',
+        max_length=100,
+        required=False,
         widget=forms.TextInput(attrs={'class': 'form-control'}),
     )
 
@@ -380,6 +423,11 @@ class AdminUserUpdateForm(forms.ModelForm):
         self.acting_user = acting_user
         if self.instance and self.instance.pk:
             self.fields['full_name'].initial = self.instance.display_name
+            profile = getattr(self.instance, 'profile', None)
+            if profile:
+                self.fields['employee_id'].initial = profile.employee_id
+                self.fields['organization'].initial = profile.organization
+                self.fields['designation'].initial = profile.designation
 
     def clean_full_name(self):
         name = ' '.join((self.cleaned_data.get('full_name') or '').split())
@@ -424,6 +472,13 @@ class AdminUserUpdateForm(forms.ModelForm):
             user.is_staff = user.role == User.Role.ADMIN
         if commit:
             user.save()
+            from accounts.models import UserProfile
+
+            profile, _ = UserProfile.objects.get_or_create(user=user)
+            profile.employee_id = (self.cleaned_data.get('employee_id') or '').strip()
+            profile.organization = (self.cleaned_data.get('organization') or '').strip()
+            profile.designation = (self.cleaned_data.get('designation') or '').strip()
+            profile.save()
         return user
 
 
@@ -434,6 +489,12 @@ class ProfileSettingsForm(forms.Form):
         label='Full Name',
         max_length=150,
         widget=forms.TextInput(attrs={'class': 'form-control'}),
+    )
+    email = forms.EmailField(
+        label='Email Address',
+        max_length=254,
+        required=False,
+        widget=forms.EmailInput(attrs={'class': 'form-control'}),
     )
     phone = forms.CharField(
         label='Phone',
@@ -471,19 +532,38 @@ class ProfileSettingsForm(forms.Form):
         widget=forms.Textarea(attrs={'class': 'form-control', 'rows': 3, 'placeholder': 'Brief bio'}),
     )
 
+    def __init__(self, *args, user=None, **kwargs):
+        self.user = user
+        super().__init__(*args, **kwargs)
+
     def clean_full_name(self):
         name = ' '.join((self.cleaned_data.get('full_name') or '').split())
         if len(name) < 2:
             raise ValidationError('Full name must be at least 2 characters.')
         return name
 
+    def clean_email(self):
+        email = (self.cleaned_data.get('email') or '').strip().lower()
+        if not email:
+            return ''
+        qs = User.objects.filter(email__iexact=email)
+        if self.user and self.user.pk:
+            qs = qs.exclude(pk=self.user.pk)
+        if qs.exists():
+            raise ValidationError('Another account with this email address already exists.')
+        return email
+
     def save(self, user):
         parts = self.cleaned_data['full_name'].split(None, 1)
         user.first_name = parts[0]
         user.last_name = parts[1] if len(parts) > 1 else ''
+        update_fields = ['first_name', 'last_name', 'phone', 'department']
+        if self.cleaned_data.get('email'):
+            user.email = self.cleaned_data['email']
+            update_fields.append('email')
         user.phone = (self.cleaned_data.get('phone') or '').strip()
         user.department = (self.cleaned_data.get('department') or '').strip()
-        user.save(update_fields=['first_name', 'last_name', 'phone', 'department'])
+        user.save(update_fields=update_fields)
 
         from accounts.models import UserProfile
 

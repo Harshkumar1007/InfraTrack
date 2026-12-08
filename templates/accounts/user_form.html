@@ -61,6 +61,24 @@
                 {% for err in form.department.errors %}<p class="form-error-text">{{ err }}</p>{% endfor %}
             </div>
 
+            <div class="form-field">
+                <label for="{{ form.employee_id.id_for_label }}">Employee ID</label>
+                {{ form.employee_id }}
+                {% for err in form.employee_id.errors %}<p class="form-error-text">{{ err }}</p>{% endfor %}
+            </div>
+
+            <div class="form-field">
+                <label for="{{ form.organization.id_for_label }}">Organization</label>
+                {{ form.organization }}
+                {% for err in form.organization.errors %}<p class="form-error-text">{{ err }}</p>{% endfor %}
+            </div>
+
+            <div class="form-field">
+                <label for="{{ form.designation.id_for_label }}">Designation</label>
+                {{ form.designation }}
+                {% for err in form.designation.errors %}<p class="form-error-text">{{ err }}</p>{% endfor %}
+            </div>
+
             {% if not is_edit %}
                 <div class="form-field">
                     <label for="{{ form.password1.id_for_label }}">Password <span class="required-star">*</span></label>

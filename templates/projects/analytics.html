@@ -313,22 +313,35 @@
                             </td>
                             <td>
                                 {% if log.status == 'submitted' and not log.needs_review and log.activity %}
-                                    <div class="action-group">
-                                        <form method="post" action="{% url 'projects:progress_log_status' log.project.pk log.pk %}">
+                                    <div class="action-group" style="flex-direction:column;align-items:flex-start;gap:4px;">
+                                        <form method="post" action="{% url 'projects:progress_log_status' log.project.pk log.pk %}" style="display:flex;gap:4px;align-items:center;flex-wrap:wrap;">
                                             {% csrf_token %}
                                             <input type="hidden" name="decision" value="approved">
                                             <input type="hidden" name="next" value="{{ request.get_full_path }}">
+                                            <input type="text" name="remarks" placeholder="Remarks (optional)" class="filter-control" style="height:30px;min-width:130px;font-size:0.76rem;padding:2px 8px;">
                                             <button type="submit" class="btn-filter" style="height:30px;padding:0 10px;font-size:0.78rem;">Approve</button>
                                         </form>
-                                        <form method="post" action="{% url 'projects:progress_log_status' log.project.pk log.pk %}">
+                                        <form method="post" action="{% url 'projects:progress_log_status' log.project.pk log.pk %}" style="display:flex;gap:4px;align-items:center;flex-wrap:wrap;">
                                             {% csrf_token %}
                                             <input type="hidden" name="decision" value="rejected">
                                             <input type="hidden" name="next" value="{{ request.get_full_path }}">
+                                            <input type="text" name="remarks" placeholder="Rejection reason" class="filter-control" style="height:30px;min-width:130px;font-size:0.76rem;padding:2px 8px;">
                                             <button type="submit" class="btn-danger" style="height:30px;padding:0 10px;font-size:0.78rem;">Reject</button>
                                         </form>
                                     </div>
-                                {% elif log.needs_review %}
-                                    <a href="{% url 'projects:project_detail' log.project.pk %}?tab=progress" class="panel-link">Review Link</a>
+                                {% elif log.needs_review or not log.activity %}
+                                    <div class="action-group" style="flex-direction:column;align-items:flex-start;gap:4px;">
+                                        <a href="{% url 'projects:project_detail' log.project.pk %}?tab=progress" class="panel-link">Review Link</a>
+                                        {% if log.status == 'submitted' %}
+                                            <form method="post" action="{% url 'projects:progress_log_status' log.project.pk log.pk %}" style="display:flex;gap:4px;align-items:center;flex-wrap:wrap;">
+                                                {% csrf_token %}
+                                                <input type="hidden" name="decision" value="rejected">
+                                                <input type="hidden" name="next" value="{{ request.get_full_path }}">
+                                                <input type="text" name="remarks" placeholder="Rejection reason" class="filter-control" style="height:30px;min-width:130px;font-size:0.76rem;padding:2px 8px;">
+                                                <button type="submit" class="btn-danger" style="height:30px;padding:0 10px;font-size:0.78rem;">Reject</button>
+                                            </form>
+                                        {% endif %}
+                                    </div>
                                 {% else %}
                                     —
                                 {% endif %}

@@ -10,6 +10,7 @@ from django.contrib.auth.views import (
     PasswordResetView,
 )
 from django.core.paginator import Paginator
+from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse_lazy
@@ -45,6 +46,22 @@ def _safe_role_redirect_url(request, user):
             return reverse_lazy(user.get_dashboard_url_name())
         return next_url
     return reverse_lazy(user.get_dashboard_url_name())
+
+
+def _save_user_form_safely(form):
+    """Save a user form atomically, converting duplicate-key IntegrityErrors into form errors."""
+    try:
+        with transaction.atomic():
+            return form.save()
+    except IntegrityError as exc:
+        err_msg = str(exc).lower()
+        if 'email' in err_msg:
+            form.add_error('email', 'An account with this email address already exists.')
+        elif 'username' in err_msg:
+            form.add_error('username', 'This username is already taken. Please choose another.')
+        else:
+            form.add_error(None, 'An account with these credentials already exists.')
+        return None
 
 
 def root_redirect_view(request):
@@ -107,26 +124,27 @@ def register_view(request):
     if request.method == 'POST':
         form = RegisterForm(request.POST)
         if form.is_valid():
-            user = form.save()
-            record_activity_history(
-                user,
-                None,
-                'User',
-                user.pk,
-                ActivityHistory.Action.CREATE,
-                f"Registered new account '{user.username}' ({user.get_role_display()}).",
-            )
-            ActivityNotification.objects.create(
-                actor=user,
-                category=ActivityNotification.Category.SYSTEM,
-                title=f'New user registered: {user.display_name}',
-                message=f'{user.username} registered with role {user.get_role_display()}.',
-            )
-            messages.success(
-                request,
-                f'Account created for {user.display_name}! Please log in with your credentials.',
-            )
-            return redirect('accounts:login')
+            user = _save_user_form_safely(form)
+            if user is not None:
+                record_activity_history(
+                    user,
+                    None,
+                    'User',
+                    user.pk,
+                    ActivityHistory.Action.CREATE,
+                    f"Registered new account '{user.username}' ({user.get_role_display()}).",
+                )
+                ActivityNotification.objects.create(
+                    actor=user,
+                    category=ActivityNotification.Category.SYSTEM,
+                    title=f'New user registered: {user.display_name}',
+                    message=f'{user.username} registered with role {user.get_role_display()}.',
+                )
+                messages.success(
+                    request,
+                    f'Account created for {user.display_name}! Please log in with your credentials.',
+                )
+                return redirect('accounts:login')
         messages.error(
             request,
             'Please correct the highlighted errors below to complete registration.',
@@ -194,7 +212,7 @@ def settings_view(request):
     profile, _ = UserProfile.objects.get_or_create(user=request.user)
 
     if request.method == 'POST':
-        form = ProfileSettingsForm(request.POST)
+        form = ProfileSettingsForm(request.POST, user=request.user)
         if form.is_valid():
             form.save(request.user)
             record_activity_history(
@@ -210,8 +228,10 @@ def settings_view(request):
         messages.error(request, 'Please fix the highlighted errors below.')
     else:
         form = ProfileSettingsForm(
+            user=request.user,
             initial={
                 'full_name': request.user.display_name,
+                'email': request.user.email,
                 'phone': request.user.phone,
                 'department': request.user.department,
                 'employee_id': profile.employee_id,
@@ -294,27 +314,28 @@ def user_create_view(request):
     if request.method == 'POST':
         form = AdminUserCreateForm(request.POST)
         if form.is_valid():
-            new_user = form.save()
-            record_activity_history(
-                request.user,
-                None,
-                'User',
-                new_user.pk,
-                ActivityHistory.Action.CREATE,
-                f"Administrator created user '{new_user.username}' ({new_user.get_role_display()}).",
-            )
-            ActivityNotification.objects.create(
-                actor=request.user,
-                recipient=new_user,
-                category=ActivityNotification.Category.SYSTEM,
-                title=f"Account created with role '{new_user.get_role_display()}'",
-                message=f'Your InfraTrack account ({new_user.username}) was created by {request.user.display_name}.',
-            )
-            messages.success(
-                request,
-                f"User '{new_user.display_name}' ({new_user.get_role_display()}) created successfully.",
-            )
-            return redirect('accounts:user_management')
+            new_user = _save_user_form_safely(form)
+            if new_user is not None:
+                record_activity_history(
+                    request.user,
+                    None,
+                    'User',
+                    new_user.pk,
+                    ActivityHistory.Action.CREATE,
+                    f"Administrator created user '{new_user.username}' ({new_user.get_role_display()}).",
+                )
+                ActivityNotification.objects.create(
+                    actor=request.user,
+                    recipient=new_user,
+                    category=ActivityNotification.Category.SYSTEM,
+                    title=f"Account created with role '{new_user.get_role_display()}'",
+                    message=f'Your InfraTrack account ({new_user.username}) was created by {request.user.display_name}.',
+                )
+                messages.success(
+                    request,
+                    f"User '{new_user.display_name}' ({new_user.get_role_display()}) created successfully.",
+                )
+                return redirect('accounts:user_management')
         messages.error(request, 'Please fix the highlighted errors below.')
     else:
         form = AdminUserCreateForm()
@@ -371,40 +392,41 @@ def user_edit_view(request, pk):
     if request.method == 'POST':
         form = AdminUserUpdateForm(request.POST, instance=target_user, acting_user=request.user)
         if form.is_valid():
-            updated_user = form.save()
-            changes = []
-            if updated_user.role != previous_role:
-                changes.append(f"role updated to {updated_user.get_role_display()}")
-            if updated_user.is_active != previous_active:
-                changes.append('account activated' if updated_user.is_active else 'account deactivated')
+            updated_user = _save_user_form_safely(form)
+            if updated_user is not None:
+                changes = []
+                if updated_user.role != previous_role:
+                    changes.append(f"role updated to {updated_user.get_role_display()}")
+                if updated_user.is_active != previous_active:
+                    changes.append('account activated' if updated_user.is_active else 'account deactivated')
 
-            if changes:
-                record_activity_history(
-                    request.user,
-                    None,
-                    'User',
-                    updated_user.pk,
-                    ActivityHistory.Action.UPDATE,
-                    f"Updated user '{updated_user.username}': {', '.join(changes)}.",
-                )
-                ActivityNotification.objects.create(
-                    actor=request.user,
-                    recipient=updated_user,
-                    category=ActivityNotification.Category.SYSTEM,
-                    title=f"Account updated for {updated_user.display_name}",
-                    message=f"Administrator {request.user.display_name}: {', '.join(changes)}.",
-                )
-            else:
-                record_activity_history(
-                    request.user,
-                    None,
-                    'User',
-                    updated_user.pk,
-                    ActivityHistory.Action.UPDATE,
-                    f"Updated profile details for user '{updated_user.username}'.",
-                )
-            messages.success(request, f"User '{updated_user.display_name}' updated successfully.")
-            return redirect('accounts:user_management')
+                if changes:
+                    record_activity_history(
+                        request.user,
+                        None,
+                        'User',
+                        updated_user.pk,
+                        ActivityHistory.Action.UPDATE,
+                        f"Updated user '{updated_user.username}': {', '.join(changes)}.",
+                    )
+                    ActivityNotification.objects.create(
+                        actor=request.user,
+                        recipient=updated_user,
+                        category=ActivityNotification.Category.SYSTEM,
+                        title=f"Account updated for {updated_user.display_name}",
+                        message=f"Administrator {request.user.display_name}: {', '.join(changes)}.",
+                    )
+                else:
+                    record_activity_history(
+                        request.user,
+                        None,
+                        'User',
+                        updated_user.pk,
+                        ActivityHistory.Action.UPDATE,
+                        f"Updated profile details for user '{updated_user.username}'.",
+                    )
+                messages.success(request, f"User '{updated_user.display_name}' updated successfully.")
+                return redirect('accounts:user_management')
         messages.error(request, 'Please fix the highlighted errors below.')
     else:
         form = AdminUserUpdateForm(instance=target_user, acting_user=request.user)

@@ -404,6 +404,35 @@ def build_main_dashboard_context(user, query_params):
     )
     overall_actual_int = int(round(overall_actual))
 
+    from django.contrib.auth import get_user_model
+
+    total_registered_users = get_user_model().objects.count()
+    pending_review_count = (
+        DailyProgressLog.objects.filter(project__in=project_list)
+        .filter(Q(status=DailyProgressLog.Status.SUBMITTED) | Q(needs_review=True))
+        .distinct()
+        .count()
+    )
+    dashboard_activity_summary = {
+        'total': 0,
+        'completed': 0,
+        'in_progress': 0,
+        'delayed': 0,
+        'not_started': 0,
+    }
+    for project in project_list:
+        for act in project.activities.all():
+            dashboard_activity_summary['total'] += 1
+            st = act.get_activity_status(as_of_date=as_of_date, date_from=date_from, date_to=date_to)
+            if st == 'Completed':
+                dashboard_activity_summary['completed'] += 1
+            elif st == 'Delayed':
+                dashboard_activity_summary['delayed'] += 1
+            elif st == 'In Progress':
+                dashboard_activity_summary['in_progress'] += 1
+            else:
+                dashboard_activity_summary['not_started'] += 1
+
     notifications_qs = get_accessible_notifications(user, accessible_projects)
     unread_notification_count = get_unread_notification_count(user, accessible_projects)
 
@@ -429,6 +458,9 @@ def build_main_dashboard_context(user, query_params):
     return {
         'page_title': 'Main Dashboard',
         'active_nav': 'dashboard',
+        'total_registered_users': total_registered_users,
+        'pending_review_count': pending_review_count,
+        'dashboard_activity_summary': dashboard_activity_summary,
         'total_projects': total_projects,
         'active_projects': active_count,
         'completed_projects': completed_count,
@@ -617,9 +649,17 @@ def build_analytics_context(user, query_params):
     return base
 
 
-def build_supervisor_dashboard_context(user):
+def build_supervisor_dashboard_context(user, query_params=None):
     """Build Site Supervisor Dashboard context strictly scoped to assigned projects."""
     today = timezone.localdate()
+    params = query_params or {}
+    selected_project_id = (params.get('project') or '').strip()
+    activity_status_filter = (params.get('activity_status') or '').strip()
+    date_from = _parse_iso_date(params.get('date_from'))
+    date_to = _parse_iso_date(params.get('date_to'))
+    if date_from and date_to and date_from > date_to:
+        date_from, date_to = date_to, date_from
+
     assigned_projects = Project.objects.for_user(user).select_related('manager').prefetch_related(
         'activities__progress_logs',
         'progress_logs',
@@ -631,26 +671,49 @@ def build_supervisor_dashboard_context(user):
     ]
 
     todays_activities = []
+    assigned_activities = []
     accessible_acts = get_accessible_activities(user).prefetch_related('progress_logs')
     for act in accessible_acts:
         act_actual = round(act.actual_percent_in_range(), 1)
+        act_planned = round(act.planned_percent_at(today), 1)
         act_status = act.get_activity_status(as_of_date=today)
+        approved_qty = round(
+            sum(
+                float(log.quantity_completed)
+                for log in act.progress_logs.all()
+                if log.is_counted_for_actual()
+            ),
+            2,
+        )
+        act_row = {
+            'project': act.project,
+            'activity': act,
+            'planned_percent': act_planned,
+            'actual_percent': act_actual,
+            'approved_quantity': approved_qty,
+            'status_label': act_status,
+            'deadline': act.planned_end,
+            'is_overdue': act.planned_end < today and act_actual < 100.0,
+        }
+
+        matches_filter = True
+        if selected_project_id.isdigit() and act.project_id != int(selected_project_id):
+            matches_filter = False
+        if activity_status_filter and act_status != activity_status_filter:
+            matches_filter = False
+        if date_from and act.planned_end < date_from:
+            matches_filter = False
+        if date_to and act.planned_start > date_to:
+            matches_filter = False
+        if matches_filter:
+            assigned_activities.append(act_row)
+
         is_active_today = act.planned_start <= today <= act.planned_end
-        is_overdue_open = act.planned_end < today and act_actual < 100.0
-        if is_active_today or is_overdue_open:
-            todays_activities.append(
-                {
-                    'project': act.project,
-                    'activity': act,
-                    'planned_percent': round(act.planned_percent_at(today), 1),
-                    'actual_percent': act_actual,
-                    'status_label': act_status,
-                    'deadline': act.planned_end,
-                    'is_overdue': is_overdue_open,
-                }
-            )
+        if is_active_today or act_row['is_overdue']:
+            todays_activities.append(act_row)
 
     todays_activities.sort(key=lambda item: (item['deadline'], item['project'].name))
+    assigned_activities.sort(key=lambda item: (item['activity'].planned_start, item['project'].name))
 
     logs_qs = (
         DailyProgressLog.objects.filter(project__in=project_list)
@@ -661,6 +724,8 @@ def build_supervisor_dashboard_context(user):
     pending_submissions = list(
         logs_qs.filter(Q(status=DailyProgressLog.Status.SUBMITTED) | Q(needs_review=True))[:10]
     )
+    approved_count = logs_qs.filter(status=DailyProgressLog.Status.APPROVED).count()
+    rejected_count = logs_qs.filter(status=DailyProgressLog.Status.REJECTED).count()
     recent_submissions = list(logs_qs[:10])
 
     notifications_qs = get_accessible_notifications(user, assigned_projects)
@@ -679,8 +744,19 @@ def build_supervisor_dashboard_context(user):
         'assigned_projects': assigned_project_rows,
         'assigned_project_count': len(assigned_project_rows),
         'todays_activities': todays_activities,
+        'assigned_activities': assigned_activities,
+        'has_activity_filters': bool(
+            selected_project_id.isdigit() or activity_status_filter or date_from or date_to
+        ),
+        'filter_projects': project_list,
+        'selected_project_id': int(selected_project_id) if selected_project_id.isdigit() else None,
+        'activity_status_filter': activity_status_filter,
+        'date_from': date_from.isoformat() if date_from else '',
+        'date_to': date_to.isoformat() if date_to else '',
         'pending_submissions': pending_submissions,
         'pending_count': len(pending_submissions),
+        'approved_count': approved_count,
+        'rejected_count': rejected_count,
         'recent_submissions': recent_submissions,
         'recent_notifications': recent_notifications,
         'recent_documents': recent_documents,

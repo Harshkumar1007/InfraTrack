@@ -672,4 +672,23 @@ class ProfileAndAccountExtendedTests(TestCase):
             ).exists()
         )
 
+    def test_register_handles_concurrent_integrity_error_gracefully(self):
+        from unittest.mock import patch
+        from django.db import IntegrityError
+
+        with patch('accounts.forms.RegisterForm.save', side_effect=IntegrityError('UNIQUE constraint failed: accounts_user.email')):
+            resp = self.client.post(
+                reverse('accounts:register'),
+                {
+                    'full_name': 'Race User',
+                    'username': 'race_u1',
+                    'email': 'race_u1@infratrack.local',
+                    'role': User.Role.PROJECT_MANAGER,
+                    'password1': 'RaceStrong!2026',
+                    'password2': 'RaceStrong!2026',
+                },
+            )
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, 'email address already exists')
+
 
