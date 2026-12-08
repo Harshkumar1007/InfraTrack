@@ -24,6 +24,7 @@ body {
     margin: 0;
     padding: 0;
     min-height: 100%;
+    overflow-x: hidden;
     font-family: "Inter", "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, "Helvetica Neue", Arial, sans-serif;
     background-color: var(--page-bg);
     color: var(--text-primary);
@@ -173,6 +174,13 @@ body {
     border: 1px solid var(--border-color);
     border-radius: 999px;
     box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
+    text-decoration: none;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+a.user-pill:hover {
+    border-color: #93c5fd;
+    box-shadow: 0 2px 6px rgba(22, 86, 184, 0.12);
 }
 
 .user-avatar {
@@ -1196,5 +1204,25 @@ body {
 
     .app-main {
         padding: 20px 16px 32px;
+    }
+
+    .topbar {
+        flex-wrap: wrap;
+        gap: 12px;
+    }
+
+    .page-header-row {
+        flex-wrap: wrap;
+        gap: 12px;
+    }
+}
+
+@media (max-width: 560px) {
+    .kpi-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .detail-tabs {
+        overflow-x: auto;
     }
 }

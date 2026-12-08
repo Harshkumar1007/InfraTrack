@@ -19,7 +19,11 @@
             <a href="{% url 'projects:project_edit' project.pk %}" class="btn-reset">Edit Project</a>
             <a href="{% url 'projects:activity_create' project.pk %}" class="btn-create">+ Add Activity</a>
         {% endif %}
-        <a href="{% url 'projects:project_list' %}" class="btn-reset">&larr; All Projects</a>
+        {% if request.user.is_site_supervisor_role %}
+            <a href="{% url 'dashboard:supervisor_dashboard' %}" class="btn-reset">&larr; Back to Dashboard</a>
+        {% else %}
+            <a href="{% url 'projects:project_list' %}" class="btn-reset">&larr; All Projects</a>
+        {% endif %}
     </div>
 </div>
 
@@ -36,9 +40,11 @@
             <span class="tab-count">{{ review_queue|length }} review</span>
         {% endif %}
     </a>
-    <a href="{% url 'projects:analytics' %}?project={{ project.pk }}" class="detail-tab">
-        Reports
-    </a>
+    {% if not request.user.is_site_supervisor_role %}
+        <a href="{% url 'projects:analytics' %}?project={{ project.pk }}" class="detail-tab">
+            Reports
+        </a>
+    {% endif %}
 </nav>
 
 {% if active_tab != 'progress' %}

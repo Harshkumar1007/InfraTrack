@@ -136,8 +136,9 @@ if DATABASE_URL:
             ssl_require=_env_bool('DB_SSL_REQUIRE', False),
         )
     }
-    DATABASES['default'].setdefault('OPTIONS', {})
-    DATABASES['default']['OPTIONS'].setdefault('connect_timeout', 10)
+    if DATABASES['default'].get('ENGINE') == 'django.db.backends.postgresql':
+        DATABASES['default'].setdefault('OPTIONS', {})
+        DATABASES['default']['OPTIONS'].setdefault('connect_timeout', 10)
 elif DB_ENGINE == 'postgresql':
     DATABASES = {
         'default': {

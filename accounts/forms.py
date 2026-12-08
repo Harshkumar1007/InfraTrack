@@ -1,10 +1,27 @@
+import re
+
 from django import forms
 from django.contrib.auth import authenticate, get_user_model
-from django.contrib.auth.forms import PasswordResetForm, SetPasswordForm, UserCreationForm
+from django.contrib.auth.forms import PasswordChangeForm, PasswordResetForm, SetPasswordForm, UserCreationForm
 from django.core.exceptions import ValidationError
 from django.db.models import Q
 
 User = get_user_model()
+
+PHONE_PATTERN = re.compile(r'^\+?[0-9\s\-().]+$')
+
+
+def _validate_phone_number(raw_value):
+    """Validate optional international phone numbers while preserving standard formatting."""
+    phone = (raw_value or '').strip()
+    if not phone:
+        return ''
+    if not PHONE_PATTERN.match(phone):
+        raise ValidationError('Enter a valid phone number (digits, +, spaces, hyphens, parentheses, or dots).')
+    digit_count = sum(ch.isdigit() for ch in phone)
+    if digit_count < 7 or digit_count > 15:
+        raise ValidationError('Phone number must contain between 7 and 15 digits.')
+    return phone
 
 
 class LoginForm(forms.Form):
@@ -202,6 +219,9 @@ class RegisterForm(UserCreationForm):
             raise ValidationError('An account with this email address already exists.')
         return email
 
+    def clean_phone(self):
+        return _validate_phone_number(self.cleaned_data.get('phone'))
+
     def clean_role(self):
         role = self.cleaned_data.get('role')
         if role not in self.ALLOWED_PUBLIC_ROLES:
@@ -357,6 +377,9 @@ class AdminUserCreateForm(UserCreationForm):
             raise ValidationError('An account with this email address already exists.')
         return email
 
+    def clean_phone(self):
+        return _validate_phone_number(self.cleaned_data.get('phone'))
+
     def save(self, commit=True):
         user = super().save(commit=False)
         parts = self.cleaned_data['full_name'].split(None, 1)
@@ -453,6 +476,9 @@ class AdminUserUpdateForm(forms.ModelForm):
             raise ValidationError('Another account with this email address already exists.')
         return email
 
+    def clean_phone(self):
+        return _validate_phone_number(self.cleaned_data.get('phone'))
+
     def clean(self):
         cleaned = super().clean()
         if self.acting_user and self.instance and self.acting_user.pk == self.instance.pk:
@@ -493,7 +519,11 @@ class ProfileSettingsForm(forms.Form):
     email = forms.EmailField(
         label='Email Address',
         max_length=254,
-        required=False,
+        required=True,
+        error_messages={
+            'required': 'Email address is required.',
+            'invalid': 'Enter a valid email address.',
+        },
         widget=forms.EmailInput(attrs={'class': 'form-control'}),
     )
     phone = forms.CharField(
@@ -545,7 +575,7 @@ class ProfileSettingsForm(forms.Form):
     def clean_email(self):
         email = (self.cleaned_data.get('email') or '').strip().lower()
         if not email:
-            return ''
+            raise ValidationError('Email address is required.')
         qs = User.objects.filter(email__iexact=email)
         if self.user and self.user.pk:
             qs = qs.exclude(pk=self.user.pk)
@@ -553,17 +583,17 @@ class ProfileSettingsForm(forms.Form):
             raise ValidationError('Another account with this email address already exists.')
         return email
 
+    def clean_phone(self):
+        return _validate_phone_number(self.cleaned_data.get('phone'))
+
     def save(self, user):
         parts = self.cleaned_data['full_name'].split(None, 1)
         user.first_name = parts[0]
         user.last_name = parts[1] if len(parts) > 1 else ''
-        update_fields = ['first_name', 'last_name', 'phone', 'department']
-        if self.cleaned_data.get('email'):
-            user.email = self.cleaned_data['email']
-            update_fields.append('email')
+        user.email = self.cleaned_data['email']
         user.phone = (self.cleaned_data.get('phone') or '').strip()
         user.department = (self.cleaned_data.get('department') or '').strip()
-        user.save(update_fields=update_fields)
+        user.save(update_fields=['first_name', 'last_name', 'email', 'phone', 'department'])
 
         from accounts.models import UserProfile
 
@@ -573,4 +603,21 @@ class ProfileSettingsForm(forms.Form):
         profile.designation = (self.cleaned_data.get('designation') or '').strip()
         profile.bio = (self.cleaned_data.get('bio') or '').strip()
         profile.save()
-        return user
+
+
+class InfraPasswordChangeForm(PasswordChangeForm):
+    """Authenticated user password change form matching InfraTrack form styling."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        for field_name, placeholder in (
+            ('old_password', 'Enter your current password'),
+            ('new_password1', 'Enter a strong new password'),
+            ('new_password2', 'Confirm your new password'),
+        ):
+            self.fields[field_name].widget.attrs.update(
+                {
+                    'class': 'form-control',
+                    'placeholder': placeholder,
+                }
+            )

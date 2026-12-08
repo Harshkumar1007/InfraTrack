@@ -1,0 +1,30 @@
+# InfraTrack Settings Section Audit & Test Cases
+
+## Feature Classification Matrix (Section 4 Audit)
+
+| Settings Option / Feature | Classification | Notes |
+|---|---|---|
+| **Account Identity Display** (`username`, `email`, `role`, `status`) | **Fully functional** | Displayed on `/settings/` for all 3 roles; `username` & `role` read-only |
+| **Profile Metadata Editor** (`full_name`, `phone`, `department`, `employee_id`, `organization`, `designation`, `bio`) | **Fully functional** | Saves atomically to `User` + `UserProfile` and writes `ActivityHistory` |
+| **Email Update (`ProfileSettingsForm.email`)** | **Fully functional** *(fixed from Partially functional via BUG-02)* | Enforces non-empty email, lowercase normalization, and uniqueness |
+| **Security & Change Password (`InfraPasswordChangeForm`)** | **Fully functional** *(implemented via BUG-01)* | Validates `old_password`, runs password validators, checks confirmation match, calls `update_session_auth_hash`, logs `ActivityHistory` |
+| **Admin Shortcut (`Manage Users →`)** | **Fully functional** | Rendered & accessible only when `request.user.is_admin_role` |
+| **Header Topbar User Pill (`.user-pill`)** | **Fully functional** *(upgraded from UI-only via BUG-04)* | Links directly to `/settings/` across all internal pages |
+| **Notification Preferences** (email/category/mute toggles) | **Not implemented** | No preference models or UI controls exist (no fake toggles present) |
+| **Appearance & Display Settings** (dark mode, language, timezone, date format, sidebar collapse) | **Not implemented** | No preference models or decorative UI toggles exist |
+
+---
+
+## Settings Test Cases
+
+| Test ID | Module | Requirement | Preconditions | Test Steps | Expected Result | Actual Result | Status | Severity | Evidence or Error Details |
+|---|---|---|---|---|---|---|---|---|---|
+| **SET-01** | Account Settings | Account info, email/phone/org updates persist atomically | Authenticated user (Admin, PM, Supervisor) | 1. Submit `action=update_profile` with valid fields<br>2. Reload `/settings/` | Account Identity strip and form inputs retain updated values; DB `UserProfile` count stays `1` | Passed in automated tests and live QA HTTP test | **PASS** | High | `accounts/views.py` (`settings_view`), `accounts/tests.py` |
+| **SET-02** | Password & Security | Reject incorrect current password during password change | Authenticated user on `/settings/` | 1. Submit `action=change_password` with wrong `old_password` | Error rendered (`Your old password was entered incorrectly.`); existing password unchanged | Passed (`test_in_app_password_change_validation_and_session_persistence`) | **PASS** | High | `InfraPasswordChangeForm` |
+| **SET-03** | Password & Security | Reject mismatched confirmation & weak passwords | Authenticated user on `/settings/` | 1. Submit `new_password1 != new_password2`<br>2. Django validators run on `new_password1` | Validation error rendered clearly; password unchanged | Passed in automated tests + live HTTP QA (`MISMATCH PASSWORD: 200 True`) | **PASS** | High | `accounts/tests.py`, `AUTH_PASSWORD_VALIDATORS` |
+| **SET-04** | Password & Security | Successful password change updates hash, keeps active session, invalidates old password on re-login | Authenticated user across all 3 roles | 1. Submit valid `old_password`, `new_password1`, `new_password2`<br>2. Visit `/settings/` without re-logging in<br>3. Log out, try old password, then try new password | Active session stays logged in (`update_session_auth_hash`); old password rejected at `/login/`; new password logs in cleanly; `ActivityHistory` logged | Passed (`test_in_app_password_change_validation_and_session_persistence`, `test_end_to_end_profile_consistency_for_all_three_roles`, live HTTP QA) | **PASS** | Critical | `accounts/views.py`, `accounts/tests.py` |
+| **SET-05** | Password Handling | Plaintext passwords never stored or leaked in DB/logs | User registration & password change | 1. Inspect `User.password` after registration/update<br>2. Check logs | Stored as PBKDF2 hash (`pbkdf2_sha256$...`), never plaintext | Verified hashed storage (`test_registration_hashes_password_and_assigns_pm_role_securely`, live password change tests) | **PASS** | Critical | `accounts/tests.py` |
+| **SET-06** | Role-Specific Settings | Admin sees `Manage Users →`; PM and Supervisor do not; PM/Supervisor cannot access Admin settings | Separate Admin, PM, Supervisor logins | 1. GET `/settings/` as Admin, PM, Supervisor<br>2. GET `/users/` as PM and Supervisor | Only Admin sees `Manage Users →`; PM and Supervisor redirected away from `/users/` | Verified in `UserManagementTests` and `settings.html` template condition | **PASS** | High | `templates/accounts/settings.html` |
+| **SET-07** | Profile Form Error Isolation | Submitting invalid Password form does not wipe or error Profile form (and vice versa) | Authenticated user on `/settings/` | 1. Submit invalid `action=change_password` POST<br>2. Inspect rendered Profile form values | Profile form retains user's initial values without spurious field errors | Verified in `accounts/views.py` (`settings_view` action branch) & `test_in_app_password_change_validation_and_session_persistence` | **PASS** | Medium | `accounts/views.py` |
+| **SET-08** | Notification Preferences | Verify whether user notification preference toggles exist | Inspected `settings.html`, `accounts/models.py` | 1. Check UI and models for notification preferences | Feature not implemented; no broken or fake UI controls present | Reported as optional future enhancement; zero broken UI | **NOT APPLICABLE** | Low | `templates/accounts/settings.html` |
+| **SET-09** | Appearance / Display Settings | Verify whether theme/language/timezone/date preferences exist | Inspected `settings.html`, `accounts/models.py`, `settings.py` | 1. Check UI and models for display preferences | Feature not implemented; single consistent navy/white theme and `UTC` default | Reported as optional future enhancement; zero decorative toggles | **NOT APPLICABLE** | Low | `infratrack/settings.py`, `templates/accounts/settings.html` |

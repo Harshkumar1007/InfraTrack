@@ -1,7 +1,11 @@
+import logging
+import smtplib
+
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import login as auth_login
 from django.contrib.auth import logout as auth_logout
+from django.contrib.auth import update_session_auth_hash
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.views import (
     PasswordResetCompleteView,
@@ -25,12 +29,15 @@ from projects.services import get_unread_notification_count, record_activity_his
 from .forms import (
     AdminUserCreateForm,
     AdminUserUpdateForm,
+    InfraPasswordChangeForm,
     InfraPasswordResetForm,
     InfraSetPasswordForm,
     LoginForm,
     ProfileSettingsForm,
     RegisterForm,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def _safe_role_redirect_url(request, user):
@@ -97,7 +104,7 @@ def login_view(request):
         'accounts/login.html',
         {
             'form': form,
-            'next': request.GET.get('next', ''),
+            'next': request.POST.get('next') or request.GET.get('next', ''),
         },
     )
 
@@ -167,6 +174,18 @@ class InfraPasswordResetView(PasswordResetView):
             return redirect(request.user.get_dashboard_url_name())
         return super().dispatch(request, *args, **kwargs)
 
+    def form_valid(self, form):
+        try:
+            return super().form_valid(form)
+        except (OSError, smtplib.SMTPException):
+            logger.warning('Password reset email delivery failed due to unconfigured or unreachable mail server.')
+            messages.error(
+                self.request,
+                'Password reset email could not be sent right now because email delivery is unavailable. '
+                'Please contact an administrator.',
+            )
+            return self.render_to_response(self.get_context_data(form=form))
+
     def form_invalid(self, form):
         messages.error(
             self.request,
@@ -192,6 +211,18 @@ class InfraPasswordResetConfirmView(PasswordResetConfirmView):
         )
         return response
 
+    def form_valid(self, form):
+        try:
+            return super().form_valid(form)
+        except (OSError, smtplib.SMTPException):
+            logger.warning('Password reset email delivery failed due to unconfigured or unreachable mail server.')
+            messages.error(
+                self.request,
+                'Password reset email could not be sent right now because email delivery is unavailable. '
+                'Please contact an administrator.',
+            )
+            return self.render_to_response(self.get_context_data(form=form))
+
     def form_invalid(self, form):
         messages.error(
             self.request,
@@ -206,40 +237,58 @@ class InfraPasswordResetCompleteView(PasswordResetCompleteView):
 
 @login_required
 def settings_view(request):
-    """Protected workspace settings and user profile overview/editor."""
+    """Protected workspace settings, profile editor, and password change view."""
     accessible = Project.objects.for_user(request.user)
     unread_count = get_unread_notification_count(request.user, accessible)
     profile, _ = UserProfile.objects.get_or_create(user=request.user)
 
+    initial_profile = {
+        'full_name': request.user.display_name,
+        'email': request.user.email,
+        'phone': request.user.phone,
+        'department': request.user.department,
+        'employee_id': profile.employee_id,
+        'organization': profile.organization,
+        'designation': profile.designation,
+        'bio': profile.bio,
+    }
+    form = ProfileSettingsForm(user=request.user, initial=initial_profile)
+    password_form = InfraPasswordChangeForm(user=request.user)
+
     if request.method == 'POST':
-        form = ProfileSettingsForm(request.POST, user=request.user)
-        if form.is_valid():
-            form.save(request.user)
-            record_activity_history(
-                request.user,
-                None,
-                'UserProfile',
-                profile.pk,
-                ActivityHistory.Action.UPDATE,
-                f"Updated profile settings for '{request.user.username}'.",
-            )
-            messages.success(request, 'Profile settings updated successfully.')
-            return redirect('accounts:settings')
-        messages.error(request, 'Please fix the highlighted errors below.')
-    else:
-        form = ProfileSettingsForm(
-            user=request.user,
-            initial={
-                'full_name': request.user.display_name,
-                'email': request.user.email,
-                'phone': request.user.phone,
-                'department': request.user.department,
-                'employee_id': profile.employee_id,
-                'organization': profile.organization,
-                'designation': profile.designation,
-                'bio': profile.bio,
-            }
-        )
+        action = (request.POST.get('action') or 'update_profile').strip()
+        if action == 'change_password':
+            password_form = InfraPasswordChangeForm(user=request.user, data=request.POST)
+            if password_form.is_valid():
+                updated_user = password_form.save()
+                update_session_auth_hash(request, updated_user)
+                record_activity_history(
+                    updated_user,
+                    None,
+                    'User',
+                    updated_user.pk,
+                    ActivityHistory.Action.UPDATE,
+                    f"Changed account password for '{updated_user.username}'.",
+                )
+                messages.success(request, 'Password updated successfully. Your session remains active.')
+                return redirect('accounts:settings')
+            messages.error(request, 'Please fix the highlighted password errors below.')
+        else:
+            form = ProfileSettingsForm(request.POST, user=request.user)
+            if form.is_valid():
+                with transaction.atomic():
+                    form.save(request.user)
+                    record_activity_history(
+                        request.user,
+                        None,
+                        'UserProfile',
+                        profile.pk,
+                        ActivityHistory.Action.UPDATE,
+                        f"Updated profile settings for '{request.user.username}'.",
+                    )
+                messages.success(request, 'Profile settings updated successfully.')
+                return redirect('accounts:settings')
+            messages.error(request, 'Please fix the highlighted errors below.')
 
     return render(
         request,
@@ -248,6 +297,7 @@ def settings_view(request):
             'page_title': 'Settings',
             'active_nav': 'settings',
             'form': form,
+            'password_form': password_form,
             'profile': profile,
             'unread_notification_count': unread_count,
         },
@@ -358,6 +408,7 @@ def user_create_view(request):
 def user_detail_view(request, pk):
     """Admin-only view displaying a user's profile, role, and project assignments."""
     target_user = get_object_or_404(User, pk=pk)
+    target_profile, _ = UserProfile.objects.get_or_create(user=target_user)
     accessible = Project.objects.for_user(request.user)
     unread_count = get_unread_notification_count(request.user, accessible)
 
@@ -371,6 +422,7 @@ def user_detail_view(request, pk):
             'page_title': target_user.display_name,
             'active_nav': 'users',
             'target_user': target_user,
+            'target_profile': target_profile,
             'managed_projects': managed_projects,
             'supervised_projects': supervised_projects,
             'unread_notification_count': unread_count,

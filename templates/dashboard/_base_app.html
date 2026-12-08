@@ -136,13 +136,13 @@
                 {% endblock %}
             </div>
 
-            <div class="user-pill">
+            <a href="{% url 'accounts:settings' %}" class="user-pill" title="Profile &amp; Settings">
                 <span class="user-avatar" aria-hidden="true">{{ request.user.display_name|slice:":2"|upper }}</span>
                 <div class="user-meta">
                     <span class="user-name">{{ request.user.display_name }}</span>
                     <span class="user-role">{{ request.user.get_role_display }}</span>
                 </div>
-            </div>
+            </a>
         </header>
 
         {% if messages %}

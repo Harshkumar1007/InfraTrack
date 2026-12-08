@@ -28,6 +28,10 @@
         <div><strong>Status:</strong> {% if target_user.is_active %}Active{% else %}Inactive{% endif %}</div>
         <div><strong>Phone:</strong> {{ target_user.phone|default:"—" }}</div>
         <div><strong>Department:</strong> {{ target_user.department|default:"—" }}</div>
+        <div><strong>Employee ID:</strong> {{ target_profile.employee_id|default:"—" }}</div>
+        <div><strong>Organization:</strong> {{ target_profile.organization|default:"—" }}</div>
+        <div><strong>Designation:</strong> {{ target_profile.designation|default:"—" }}</div>
+        <div style="grid-column:1 / -1;"><strong>Bio:</strong> {{ target_profile.bio|default:"—" }}</div>
     </div>
 </section>
 

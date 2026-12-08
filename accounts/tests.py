@@ -1,10 +1,17 @@
 import re
+import smtplib
+from datetime import timedelta
+from unittest.mock import patch
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core import mail
 from django.test import TestCase
 from django.urls import reverse
+from django.utils import timezone
+
+from accounts.models import UserProfile
+from projects.models import ActivityHistory, Project, ProjectAssignment
 
 User = get_user_model()
 
@@ -564,7 +571,9 @@ class ProfileAndAccountExtendedTests(TestCase):
         resp = self.client.post(
             reverse('accounts:settings'),
             {
+                'action': 'update_profile',
                 'full_name': 'Updated Supervisor',
+                'email': self.sup.email,
                 'phone': '9876543210',
                 'department': 'Bridges',
                 'employee_id': 'EMP-88',
@@ -585,7 +594,9 @@ class ProfileAndAccountExtendedTests(TestCase):
         self.client.post(
             reverse('accounts:settings'),
             {
+                'action': 'update_profile',
                 'full_name': 'Supervisor Attempt',
+                'email': self.sup.email,
                 'role': User.Role.ADMIN,
                 'is_superuser': 'true',
                 'is_staff': 'true',
@@ -690,5 +701,279 @@ class ProfileAndAccountExtendedTests(TestCase):
             )
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, 'email address already exists')
+
+
+class DeepProfileAndSettingsAuditTests(TestCase):
+    """Comprehensive tests for Profile, Settings, Password Change, RBAC, Validation, and End-to-End Workflows."""
+
+    def setUp(self):
+        self.password = 'AuditStrong!2026'
+        self.admin = User.objects.create_user(
+            username='audit_admin',
+            email='audit_admin@infratrack.local',
+            password=self.password,
+            first_name='Alice',
+            last_name='Admin',
+            role=User.Role.ADMIN,
+            is_staff=True,
+            is_superuser=True,
+        )
+        self.pm = User.objects.create_user(
+            username='audit_pm',
+            email='audit_pm@infratrack.local',
+            password=self.password,
+            first_name='Rohan',
+            last_name='Manager',
+            role=User.Role.PROJECT_MANAGER,
+        )
+        self.sup = User.objects.create_user(
+            username='audit_sup',
+            email='audit_sup@infratrack.local',
+            password=self.password,
+            first_name='Kiran',
+            last_name='Supervisor',
+            role=User.Role.SITE_SUPERVISOR,
+        )
+        today = timezone.localdate()
+        self.project = Project.objects.create(
+            code='AUD-001',
+            name='Metro Corridor QA',
+            start_date=today - timedelta(days=5),
+            end_date=today + timedelta(days=30),
+            manager=self.pm,
+            created_by=self.admin,
+        )
+        self.project.supervisors.add(self.sup)
+        ProjectAssignment.objects.create(
+            project=self.project,
+            user=self.sup,
+            role_on_project=ProjectAssignment.ProjectRole.SUPERVISOR,
+            assigned_by=self.pm,
+        )
+
+    def test_signal_creates_single_profile_and_skips_raw(self):
+        self.assertEqual(UserProfile.objects.filter(user=self.admin).count(), 1)
+        self.assertEqual(UserProfile.objects.filter(user=self.pm).count(), 1)
+        self.assertEqual(UserProfile.objects.filter(user=self.sup).count(), 1)
+
+        from accounts.signals import ensure_user_profile
+
+        raw_user = User(username='raw_only', email='raw@infratrack.local')
+        raw_user.pk = 99999
+        ensure_user_profile(User, raw_user, created=True, raw=True)
+        self.assertFalse(UserProfile.objects.filter(user_id=99999).exists())
+
+    def test_profile_settings_validation_required_duplicate_phone_and_xss(self):
+        self.client.force_login(self.pm)
+        # Blank email rejected
+        resp_blank_email = self.client.post(
+            reverse('accounts:settings'),
+            {'action': 'update_profile', 'full_name': 'Rohan Manager', 'email': ''},
+        )
+        self.assertEqual(resp_blank_email.status_code, 200)
+        self.assertContains(resp_blank_email, 'Email address is required.')
+
+        # Duplicate email rejected (case-insensitive)
+        resp_dup_email = self.client.post(
+            reverse('accounts:settings'),
+            {'action': 'update_profile', 'full_name': 'Rohan Manager', 'email': 'AUDIT_ADMIN@INFRATRACK.LOCAL'},
+        )
+        self.assertEqual(resp_dup_email.status_code, 200)
+        self.assertContains(resp_dup_email, 'Another account with this email address already exists.')
+
+        # Invalid phone rejected
+        resp_bad_phone = self.client.post(
+            reverse('accounts:settings'),
+            {
+                'action': 'update_profile',
+                'full_name': 'Rohan Manager',
+                'email': self.pm.email,
+                'phone': 'not-a-phone!<x>',
+            },
+        )
+        self.assertEqual(resp_bad_phone.status_code, 200)
+        self.assertContains(resp_bad_phone, 'Enter a valid phone number')
+
+        # International phone and XSS special characters escaped safely
+        resp_ok = self.client.post(
+            reverse('accounts:settings'),
+            {
+                'action': 'update_profile',
+                'full_name': 'Rohan <script>alert(1)</script>',
+                'email': self.pm.email,
+                'phone': '+91 98765-43210',
+                'bio': 'Notes <img src=x onerror=alert(1)>',
+            },
+            follow=True,
+        )
+        self.assertEqual(resp_ok.status_code, 200)
+        self.assertNotContains(resp_ok, '<script>alert(1)</script>')
+        self.assertContains(resp_ok, '&lt;script&gt;alert(1)&lt;/script&gt;')
+        self.pm.refresh_from_db()
+        self.assertEqual(self.pm.phone, '+91 98765-43210')
+
+    def test_in_app_password_change_validation_and_session_persistence(self):
+        self.client.force_login(self.sup)
+        # Wrong current password
+        resp_wrong = self.client.post(
+            reverse('accounts:settings'),
+            {
+                'action': 'change_password',
+                'old_password': 'WrongCurrentPassword!',
+                'new_password1': 'NewSupStrong!2026',
+                'new_password2': 'NewSupStrong!2026',
+            },
+        )
+        self.assertEqual(resp_wrong.status_code, 200)
+        self.assertContains(resp_wrong, 'Your old password was entered incorrectly')
+
+        # Mismatched confirmation
+        resp_mismatch = self.client.post(
+            reverse('accounts:settings'),
+            {
+                'action': 'change_password',
+                'old_password': self.password,
+                'new_password1': 'NewSupStrong!2026',
+                'new_password2': 'DifferentPass!2026',
+            },
+        )
+        self.assertEqual(resp_mismatch.status_code, 200)
+        self.assertContains(resp_mismatch, 'password fields didn')
+
+        # Valid change preserves active session, logs history, rejects old password on re-login
+        resp_ok = self.client.post(
+            reverse('accounts:settings'),
+            {
+                'action': 'change_password',
+                'old_password': self.password,
+                'new_password1': 'NewSupStrong!2026',
+                'new_password2': 'NewSupStrong!2026',
+            },
+        )
+        self.assertRedirects(resp_ok, reverse('accounts:settings'))
+        # Session remains authenticated
+        self.assertEqual(self.client.get(reverse('accounts:settings')).status_code, 200)
+        self.assertTrue(
+            ActivityHistory.objects.filter(
+                user=self.sup,
+                entity_type='User',
+                action=ActivityHistory.Action.UPDATE,
+                summary__icontains='Changed account password',
+            ).exists()
+        )
+
+        # Logout, old password fails, new password succeeds
+        self.client.post(reverse('accounts:logout'))
+        fail_login = self.client.post(
+            reverse('accounts:login'),
+            {'identifier': self.sup.username, 'password': self.password},
+        )
+        self.assertEqual(fail_login.status_code, 200)
+        ok_login = self.client.post(
+            reverse('accounts:login'),
+            {'identifier': self.sup.username, 'password': 'NewSupStrong!2026'},
+        )
+        self.assertRedirects(ok_login, reverse('dashboard:supervisor_dashboard'))
+
+    def test_end_to_end_profile_consistency_for_all_three_roles(self):
+        role_cases = [
+            (self.admin, 'dashboard:main_dashboard', 'Admin Org Updated'),
+            (self.pm, 'dashboard:main_dashboard', 'PM Org Updated'),
+            (self.sup, 'dashboard:supervisor_dashboard', 'Sup Org Updated'),
+        ]
+        for account, dash_url, org_name in role_cases:
+            new_name = f'{account.username.upper()} Updated Name'
+            new_email = f'{account.username}_updated@infratrack.local'
+            self.client.force_login(account)
+            resp = self.client.post(
+                reverse('accounts:settings'),
+                {
+                    'action': 'update_profile',
+                    'full_name': new_name,
+                    'email': new_email,
+                    'phone': '+1 (555) 234-5678',
+                    'department': 'QA Engineering',
+                    'employee_id': f'EMP-{account.pk}',
+                    'organization': org_name,
+                    'designation': 'Lead QA',
+                    'bio': 'Verified persistence.',
+                },
+            )
+            self.assertRedirects(resp, reverse('accounts:settings'))
+
+            # Check navigation header & dashboard reflection + logout/login persistence
+            dash_resp = self.client.get(reverse(dash_url))
+            self.assertEqual(dash_resp.status_code, 200)
+            self.assertContains(dash_resp, new_name)
+            self.assertContains(dash_resp, reverse('accounts:settings'))
+
+            # Change password and re-authenticate
+            pw_resp = self.client.post(
+                reverse('accounts:settings'),
+                {
+                    'action': 'change_password',
+                    'old_password': self.password,
+                    'new_password1': f'Rotated!{account.pk}2026',
+                    'new_password2': f'Rotated!{account.pk}2026',
+                },
+            )
+            self.assertRedirects(pw_resp, reverse('accounts:settings'))
+            self.client.post(reverse('accounts:logout'))
+            login_resp = self.client.post(
+                reverse('accounts:login'),
+                {'identifier': new_email, 'password': f'Rotated!{account.pk}2026'},
+            )
+            self.assertRedirects(login_resp, reverse(dash_url))
+
+        # Admin user detail shows extended UserProfile info consistently
+        self.admin.refresh_from_db()
+        self.client.force_login(self.admin)
+        detail_resp = self.client.get(reverse('accounts:user_detail', kwargs={'pk': self.sup.pk}))
+        self.assertEqual(detail_resp.status_code, 200)
+        self.assertContains(detail_resp, 'Sup Org Updated')
+        self.assertContains(detail_resp, 'Lead QA')
+        self.assertContains(detail_resp, 'Verified persistence.')
+
+    def test_cross_user_isolation_supervisor_links_and_smtp_failure_handling(self):
+        # Unauthenticated redirected cleanly with ?next=
+        anon_resp = self.client.get(reverse('accounts:settings'))
+        self.assertRedirects(anon_resp, f"{reverse('accounts:login')}?next={reverse('accounts:settings')}")
+
+        # Failed login retry keeps next hidden field
+        retry_resp = self.client.post(
+            reverse('accounts:login'),
+            {'identifier': self.sup.username, 'password': 'WrongPassword!', 'next': '/settings/'},
+        )
+        self.assertEqual(retry_resp.status_code, 200)
+        self.assertContains(retry_resp, 'name="next" value="/settings/"')
+
+        # Supervisor blocked from editing Admin profile or escalating own role
+        self.client.force_login(self.sup)
+        self.assertRedirects(
+            self.client.post(reverse('accounts:user_edit', kwargs={'pk': self.admin.pk}), {'full_name': 'Hacked'}),
+            reverse('dashboard:supervisor_dashboard'),
+        )
+        self.assertRedirects(
+            self.client.post(reverse('accounts:user_toggle_active', kwargs={'pk': self.admin.pk})),
+            reverse('dashboard:supervisor_dashboard'),
+        )
+
+        # Supervisor on project detail sees Back to Dashboard (no dead All Projects or Reports links)
+        proj_resp = self.client.get(reverse('projects:project_detail', kwargs={'pk': self.project.pk}))
+        self.assertEqual(proj_resp.status_code, 200)
+        self.assertContains(proj_resp, reverse('dashboard:supervisor_dashboard'))
+        self.assertNotContains(proj_resp, f'href="{reverse("projects:project_list")}"')
+        self.assertNotContains(proj_resp, reverse('projects:analytics'))
+
+        # Forgot-password handles SMTP error gracefully without 500
+        self.client.post(reverse('accounts:logout'))
+        with patch('django.contrib.auth.forms.PasswordResetForm.save', side_effect=smtplib.SMTPException('Connection refused')):
+            reset_resp = self.client.post(
+                reverse('accounts:password_reset'),
+                {'email': self.pm.email},
+            )
+            self.assertEqual(reset_resp.status_code, 200)
+            self.assertContains(reset_resp, 'email delivery is unavailable')
+
 
 
