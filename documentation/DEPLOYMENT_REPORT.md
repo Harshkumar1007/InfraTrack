@@ -3,7 +3,8 @@
 **Project:** InfraTrack — Intelligent Data Capture & Schedule-Linking Layer for Infrastructure Project Management  
 **Repository:** https://github.com/Harshkumar1007/InfraTrack  
 **Target Hosting:** Render (Free Tier Web Service + Free Managed PostgreSQL + S3-compatible Object Storage)  
-**Status:** Deployment codebase & configuration ready locally; live Render provisioning and runtime verification pending user action on Render Dashboard.
+**Live Primary URL:** `https://infratrack-q0ug.onrender.com`  
+**Status:** Render Web Service & Managed PostgreSQL deployed live with all `352` migrated database objects; S3/R2 persistent media storage (`s3v4`, `sync_media_to_storage`) hardened in code and awaiting bucket credentials on Render Environment.
 
 ---
 
@@ -38,6 +39,6 @@
 
 ## 3. Production & Live Deployment Status
 
-- **Live Render Web Service:** Not yet deployed (requires Render account login, Blueprint/Web Service creation, PostgreSQL provisioning, and S3/R2 secret configuration by user).
-- **Live PostgreSQL Database:** Pending provisioning on Render.
-- **Persistent Media Storage (Option B — Free Tier):** S3/Cloudflare R2 storage integration (`storages.backends.s3.S3Storage`) is wired in code and awaiting bucket credentials (`AWS_STORAGE_BUCKET_NAME`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_S3_ENDPOINT_URL`) in Render Environment Variables.
+- **Live Render Web Service:** Deployed and serving at `https://infratrack-q0ug.onrender.com` (verified `/ -> 302 -> /login/ -> 200` and WhiteNoise static assets). Added `/favicon.ico` route (`static/img/favicon.svg`) to eliminate recurring 404 warnings.
+- **Live PostgreSQL Database (`infratrack_db`):** Provisioned on Render; all migrations applied and all `352` SQLite backup objects imported (`17` sequences reset, exact 12-model count match).
+- **Persistent Media Storage (Option B — Free Tier):** S3/Cloudflare R2 storage (`S3Storage`, `s3v4` signature, `open_protected_media_file`, and `python manage.py sync_media_to_storage`) is implemented and pushed; awaiting user S3/R2 bucket credentials (`AWS_STORAGE_BUCKET_NAME`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_S3_ENDPOINT_URL`) in Render Environment Variables followed by `sync_media_to_storage` to persist existing `12` media files and future uploads.

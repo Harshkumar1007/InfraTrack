@@ -12,6 +12,8 @@ services:
     buildCommand: "bash build.sh"
     startCommand: "gunicorn infratrack.wsgi:application --bind 0.0.0.0:$PORT --workers 2 --threads 4 --timeout 120"
     envVars:
+      - key: PYTHON_VERSION
+        value: "3.13.4"
       - key: DEBUG
         value: "False"
       - key: SECRET_KEY
@@ -54,5 +56,9 @@ services:
         sync: false
       - key: AWS_S3_CUSTOM_DOMAIN
         sync: false
+      - key: AWS_S3_SIGNATURE_VERSION
+        value: "s3v4"
+      - key: AWS_S3_ADDRESSING_STYLE
+        value: "auto"
       - key: DJANGO_LOG_LEVEL
         value: "INFO"

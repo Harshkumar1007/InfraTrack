@@ -8,6 +8,7 @@ class LoginRequiredMiddleware:
     """Protect all internal pages from unauthenticated access."""
 
     PUBLIC_URL_NAMES = {
+        'favicon',
         'accounts:root',
         'accounts:login',
         'accounts:register',

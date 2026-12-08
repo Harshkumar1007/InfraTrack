@@ -43,6 +43,7 @@ from .services import (
     can_delete_document,
     can_delete_project,
     can_edit_project,
+    open_protected_media_file,
     emit_approaching_deadline_alerts,
     get_accessible_activities,
     get_accessible_notifications,
@@ -1068,10 +1069,10 @@ def document_download_view(request, doc_pk):
     doc = get_object_or_404(ProjectDocument, pk=doc_pk, project__in=accessible)
     if not doc.file:
         raise Http404('Document file not found.')
-    try:
-        file_handle = doc.file.open('rb')
-    except FileNotFoundError as exc:
-        raise Http404('Document file is missing from storage.') from exc
+    file_handle = open_protected_media_file(
+        doc.file,
+        missing_message='Document file is missing from storage.',
+    )
 
     return FileResponse(file_handle, as_attachment=True, filename=doc.filename or f'document_{doc.pk}')
 

@@ -57,24 +57,20 @@ Verified directly via Django ORM (`get_user_model()` = `accounts.User`):
 ## 4. PostgreSQL Migration Execution Status
 
 - **Code Preparation:** Completed (`psycopg==3.3.9`, `psycopg-binary==3.3.9`, `dj-database-url==3.1.2`, `raw=True` signal guard, JSON data fixture export).
-- **Target Render PostgreSQL Import:** **Pending** until the Render PostgreSQL instance (`infratrack-db`) is created on Render.
-- **Note on Local PostgreSQL:** Local PostgreSQL could not be provisioned automatically because local `postgres` authentication failed with `FATAL: password authentication failed` (credentials are never guessed or bypassed). Render's managed PostgreSQL (`infratrack-db`) avoids local host credential setup completely.
+- **Target Render PostgreSQL Import (`infratrack_db`):** **Completed & Verified.**
+  - Imported all `352` fixture objects from `backups/pre_deploy_20261208_105123/infratrack_backup.json` (`loaddata`) into Render PostgreSQL after all Django migrations (`accounts`, `admin`, `auth`, `contenttypes`, `projects`, `sessions`) were applied.
+  - Reset `17` PostgreSQL primary-key sequences cleanly.
+  - Verified exact row counts matching SQLite across all 12 models (`User: 9`, `UserProfile: 9`, `Project: 16`, `ProjectAssignment: 42`, `ScheduleActivity: 34`, `DailyProgressLog: 45`, `ActivityMatch: 41`, `ProgressReview: 37`, `ProjectDocument: 11`, `ActivityNotification: 35`, `NotificationReadReceipt: 5`, `ActivityHistory: 68`).
+  - Verified all `9` users retain usable password hashes (`1` Admin, `2` Project Managers, `6` Site Supervisors) and verified non-null FK counts (`45/45` logs, `41/41` matches, `37/37` reviews).
+- **Local SQLite (`db.sqlite3`) Status:** Untouched (`442368` bytes).
 
 ---
 
-## 5. Safe Import Procedure for Render PostgreSQL
+## 5. Syncing Existing Local Media Files to Persistent Storage
 
-Once Render runs `python manage.py migrate --no-input` during `build.sh`:
+Database records (`11` `ProjectDocument` rows and cover image paths) are migrated into PostgreSQL. Once S3 / Cloudflare R2 credentials (`AWS_*` env vars) are added on Render, upload the `12` preserved files from `backups/pre_deploy_20261208_105123/media/` into the bucket using the built-in management command:
 
-1. To start clean with fresh accounts: skip fixture import and run `python manage.py createsuperuser` in Render Shell.
-2. To migrate all existing SQLite rows above into Render PostgreSQL:
-   - Upload `backups/pre_deploy_20261208_105123/media/` contents to your S3/R2 bucket under the exact `projects/covers/...` and `projects/documents/...` keys.
-   - Connect via Render Shell (or run against the **External Database URL** temporarily from your local machine):
-     ```bash
-     python manage.py loaddata backups/pre_deploy_20261208_105123/infratrack_backup.json
-     ```
-   - Reset PostgreSQL primary-key sequences (Django generates exact SQL via `sqlsequencereset`):
-     ```bash
-     python manage.py sqlsequencereset accounts projects | python manage.py dbshell
-     ```
-   - Compare live PostgreSQL model row counts against the SQLite table in Section 2 before enabling traffic.
+```bash
+python manage.py sync_media_to_storage --dry-run
+python manage.py sync_media_to_storage
+```

@@ -4,16 +4,21 @@ import tempfile
 from datetime import timedelta
 from decimal import Decimal
 
+from pathlib import Path
+
+from botocore.exceptions import ClientError
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.core.management import CommandError, call_command
 from django.db import IntegrityError, transaction
+from django.http import Http404
 from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 from PIL import Image
 
 from projects.linking import link_progress_to_activity
-from projects.services import get_unread_notification_count
+from projects.services import get_unread_notification_count, open_protected_media_file
 from projects.models import (
     ActivityHistory,
     ActivityMatch,
@@ -3318,6 +3323,76 @@ class CityWaterPipelineEndToEndTests(TestCase):
                         work_description='Unauthorized submission attempt',
                     ).exists()
                 )
+
+
+class PersistentMediaAndDeploymentTests(TestCase):
+    """Tests for S3-compatible media helpers, media sync command, and production routing."""
+
+    def test_favicon_redirects_to_static_svg(self):
+        response = self.client.get('/favicon.ico')
+        self.assertEqual(response.status_code, 301)
+        self.assertTrue(response['Location'].endswith('/static/img/favicon.svg'))
+
+    def test_open_protected_media_file_maps_s3_not_found_to_404(self):
+        class FakeMissingField:
+            def __bool__(self):
+                return True
+
+            def open(self, mode='rb'):
+                raise ClientError(
+                    {'Error': {'Code': 'NoSuchKey', 'Message': 'Not found'}},
+                    'GetObject',
+                )
+
+        with self.assertRaises(Http404):
+            open_protected_media_file(FakeMissingField(), missing_message='Missing object')
+
+    def test_sync_media_to_storage_requires_remote_or_allow_local_and_syncs_files(self):
+        with tempfile.TemporaryDirectory() as src_dir, tempfile.TemporaryDirectory() as dst_dir:
+            cover_path = Path(src_dir) / 'projects' / 'covers' / 'site.jpg'
+            doc_path = Path(src_dir) / 'projects' / 'documents' / 'note.txt'
+            cover_path.parent.mkdir(parents=True, exist_ok=True)
+            doc_path.parent.mkdir(parents=True, exist_ok=True)
+            cover_path.write_bytes(b'fake-jpg-bytes')
+            doc_path.write_text('hello-doc', encoding='utf-8')
+
+            with override_settings(MEDIA_ROOT=dst_dir):
+                with self.assertRaises(CommandError):
+                    call_command('sync_media_to_storage', source=src_dir)
+
+                dry_out = io.StringIO()
+                call_command(
+                    'sync_media_to_storage',
+                    source=src_dir,
+                    dry_run=True,
+                    allow_local=True,
+                    stdout=dry_out,
+                )
+                self.assertIn('DRY-RUN UPLOAD: projects/covers/site.jpg', dry_out.getvalue())
+                self.assertFalse((Path(dst_dir) / 'projects' / 'covers' / 'site.jpg').exists())
+
+                out = io.StringIO()
+                call_command(
+                    'sync_media_to_storage',
+                    source=src_dir,
+                    allow_local=True,
+                    stdout=out,
+                )
+                self.assertIn('2 uploaded, 0 skipped', out.getvalue())
+                self.assertEqual(
+                    (Path(dst_dir) / 'projects' / 'documents' / 'note.txt').read_text(encoding='utf-8'),
+                    'hello-doc',
+                )
+
+                skip_out = io.StringIO()
+                call_command(
+                    'sync_media_to_storage',
+                    source=src_dir,
+                    allow_local=True,
+                    stdout=skip_out,
+                )
+                self.assertIn('0 uploaded, 2 skipped', skip_out.getvalue())
+
 
 
 

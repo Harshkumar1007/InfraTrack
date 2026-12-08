@@ -3,6 +3,7 @@ from datetime import date, timedelta
 from django.core.paginator import Paginator
 from django.db import transaction
 from django.db.models import Q
+from django.http import Http404
 from django.utils import timezone
 
 from .models import (
@@ -836,3 +837,24 @@ def build_project_listing_context(user, query_params, per_page=8):
         'query_string': preserved_params.urlencode(),
         'unread_notification_count': unread_count,
     }
+
+
+def open_protected_media_file(file_field=None, *, storage=None, name=None, missing_message='Media file is missing from storage.'):
+    """Open a Django FileField or storage object safely across local disk and S3-compatible backends."""
+    try:
+        if file_field is not None:
+            if not file_field:
+                raise Http404(missing_message)
+            return file_field.open('rb')
+        if storage is None or not name or not storage.exists(name):
+            raise Http404(missing_message)
+        return storage.open(name, 'rb')
+    except Http404:
+        raise
+    except (FileNotFoundError, OSError, ValueError) as exc:
+        raise Http404(missing_message) from exc
+    except Exception as exc:
+        error_code = str(getattr(exc, 'response', {}).get('Error', {}).get('Code', ''))
+        if error_code in {'404', 'NoSuchKey', 'NotFound'}:
+            raise Http404(missing_message) from exc
+        raise

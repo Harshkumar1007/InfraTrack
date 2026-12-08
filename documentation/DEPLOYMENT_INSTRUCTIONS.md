@@ -16,6 +16,8 @@ Render Free Web Services use an ephemeral filesystem (files in local `media/` di
    - `AWS_SECRET_ACCESS_KEY` = `<your-secret-access-key>`
    - `AWS_S3_ENDPOINT_URL` = `<your-s3-or-r2-endpoint-url>` (e.g., Cloudflare R2 `https://<ACCOUNT_ID>.r2.cloudflarestorage.com`)
    - `AWS_S3_REGION_NAME` = `auto` (for R2) or your bucket region (e.g., `us-east-1`)
+   - `AWS_S3_SIGNATURE_VERSION` = `s3v4`
+   - `AWS_S3_ADDRESSING_STYLE` = `auto`
 
 ---
 
@@ -61,7 +63,16 @@ python manage.py shell -c "from django.contrib.auth import get_user_model; u=get
 
 If you want your existing local records (`9` users, `16` projects, `34` schedule activities, `45` progress logs, etc.) in Render PostgreSQL:
 
-1. Upload the files inside local `backups/pre_deploy_20261208_105123/media/` to your S3/R2 bucket keeping the `projects/covers/...` and `projects/documents/...` paths intact.
+After adding the `AWS_*` keys on Render (and optionally loading them into your local PowerShell session to seed old files), sync the `12` existing files from `backups/pre_deploy_20261208_105123/media/` directly into your S3/R2 bucket:
+   ```powershell
+   $env:AWS_STORAGE_BUCKET_NAME = "<your-bucket-name>"
+   $env:AWS_ACCESS_KEY_ID = "<your-access-key-id>"
+   $env:AWS_SECRET_ACCESS_KEY = "<your-secret-access-key>"
+   $env:AWS_S3_ENDPOINT_URL = "<your-s3-or-r2-endpoint-url>"
+   $env:AWS_S3_REGION_NAME = "auto"
+   $env:PYTHONPATH = "$PWD\.venv\Lib\site-packages"
+   python manage.py sync_media_to_storage
+   ```
 2. Temporarily copy Render PostgreSQL's **External Database URL** from **Render Dashboard → infratrack-db → Connect**.
 3. From your local project directory (in a terminal, never saving the URL to Git):
    ```powershell
